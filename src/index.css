@@ -1,0 +1,333 @@
+@import "tailwindcss";
+
+:root {
+  --app-font-sans: "Kantumruy Pro", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --app-font-size: 16px;
+  --app-bg: #F8FAFC;
+  --app-sidebar-bg: #FFFFFF;
+  --app-header-bg: rgba(255, 255, 255, 0.95);
+  --app-border-tint: #E2E8F0;
+}
+
+html[data-surface="blue"] {
+  --app-bg: #EFF6FF;
+  --app-sidebar-bg: #F8FBFF;
+  --app-header-bg: rgba(248, 251, 255, 0.94);
+  --app-border-tint: #DBEAFE;
+}
+
+html[data-surface="emerald"] {
+  --app-bg: #ECFDF5;
+  --app-sidebar-bg: #F6FEF9;
+  --app-header-bg: rgba(246, 254, 249, 0.94);
+  --app-border-tint: #D1FAE5;
+}
+
+html[data-surface="warm"] {
+  --app-bg: #FAF6F0;
+  --app-sidebar-bg: #FFFDF9;
+  --app-header-bg: rgba(255, 253, 249, 0.95);
+  --app-border-tint: #E7E5E4;
+}
+
+html[data-surface="lavender"] {
+  --app-bg: #F5F3FF;
+  --app-sidebar-bg: #FAF8FF;
+  --app-header-bg: rgba(250, 248, 255, 0.94);
+  --app-border-tint: #EDE9FE;
+}
+
+html[data-surface="dark"] {
+  --app-bg: #0F172A;
+  --app-sidebar-bg: #1E293B;
+  --app-header-bg: rgba(30, 41, 59, 0.94);
+  --app-border-tint: #334155;
+  color-scheme: dark;
+}
+
+@theme {
+  --font-sans: var(--app-font-sans);
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  html {
+    font-family: var(--app-font-sans);
+    font-size: var(--app-font-size, 16px);
+    line-height: 1.65;
+  }
+
+  body {
+    background-color: var(--app-bg);
+    color: #0F172A;
+    font-family: var(--app-font-sans);
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    transition: background-color 180ms ease, color 180ms ease;
+  }
+
+  h1, h2, h3, h4 {
+    text-wrap: balance;
+    line-height: 1.38;
+  }
+}
+
+/* Harmonize sidebar & header surface tint */
+.app-shell-bg {
+  background-color: var(--app-bg);
+  transition: background-color 180ms ease;
+}
+
+.app-sidebar-surface {
+  background-color: var(--app-sidebar-bg);
+  border-color: var(--app-border-tint);
+}
+
+.app-header-surface {
+  background-color: var(--app-header-bg);
+  border-color: var(--app-border-tint);
+}
+
+/* Crisp high-contrast Dark Mode overrides */
+html[data-surface="dark"] body {
+  color: #F1F5F9;
+}
+
+html[data-surface="dark"] .bg-white,
+html[data-surface="dark"] .bg-white\/95 {
+  background-color: #1E293B !important;
+}
+
+html[data-surface="dark"] .bg-slate-50,
+html[data-surface="dark"] .bg-slate-50\/80,
+html[data-surface="dark"] .bg-slate-50\/70 {
+  background-color: #0F172A !important;
+}
+
+html[data-surface="dark"] .bg-slate-100 {
+  background-color: #334155 !important;
+}
+
+html[data-surface="dark"] .hover\:bg-slate-50:hover,
+html[data-surface="dark"] .hover\:bg-slate-50\/80:hover,
+html[data-surface="dark"] .hover\:bg-slate-50\/70:hover,
+html[data-surface="dark"] .hover\:bg-slate-100:hover {
+  background-color: #334155 !important;
+}
+
+html[data-surface="dark"] .border-slate-200,
+html[data-surface="dark"] .border-slate-200\/80,
+html[data-surface="dark"] .border-slate-100,
+html[data-surface="dark"] .border-slate-300,
+html[data-surface="dark"] .divide-slate-100 > :not(:first-child) {
+  border-color: #334155 !important;
+}
+
+html[data-surface="dark"] .text-slate-900,
+html[data-surface="dark"] .text-slate-800 {
+  color: #F8FAFC !important;
+}
+
+html[data-surface="dark"] .text-slate-700,
+html[data-surface="dark"] .text-slate-600 {
+  color: #CBD5E1 !important;
+}
+
+html[data-surface="dark"] .text-slate-500,
+html[data-surface="dark"] .text-slate-400 {
+  color: #94A3B8 !important;
+}
+
+html[data-surface="dark"] .bg-blue-50,
+html[data-surface="dark"] .bg-blue-50\/40,
+html[data-surface="dark"] .bg-blue-50\/50 {
+  background-color: rgba(37, 99, 235, 0.2) !important;
+}
+
+html[data-surface="dark"] .border-blue-200,
+html[data-surface="dark"] .border-blue-200\/80,
+html[data-surface="dark"] .border-blue-100 {
+  border-color: rgba(59, 130, 246, 0.4) !important;
+}
+
+html[data-surface="dark"] .bg-emerald-50 {
+  background-color: rgba(16, 185, 129, 0.16) !important;
+}
+
+html[data-surface="dark"] .text-emerald-950,
+html[data-surface="dark"] .text-emerald-800,
+html[data-surface="dark"] .text-emerald-700 {
+  color: #6EE7B7 !important;
+}
+
+html[data-surface="dark"] .bg-amber-50 {
+  background-color: rgba(245, 158, 11, 0.16) !important;
+}
+
+html[data-surface="dark"] .text-amber-700 {
+  color: #FCD34D !important;
+}
+
+html[data-surface="dark"] .bg-rose-50 {
+  background-color: rgba(244, 63, 94, 0.16) !important;
+}
+
+html[data-surface="dark"] .text-rose-700 {
+  color: #FDA4AF !important;
+}
+
+html[data-surface="dark"] input,
+html[data-surface="dark"] select,
+html[data-surface="dark"] textarea {
+  color: #F8FAFC !important;
+  background-color: #0F172A !important;
+  border-color: #334155 !important;
+}
+
+html[data-surface="dark"] input::placeholder,
+html[data-surface="dark"] textarea::placeholder {
+  color: #64748B !important;
+}
+
+/* User-selected Text Color Theme (applies cleanly across light & dark surfaces while preserving certificate paper) */
+html[data-text-color]:not([data-text-color="default"]) body {
+  color: var(--app-text-primary) !important;
+}
+
+html[data-text-color]:not([data-text-color="default"]) .text-slate-900:not(.certificate-paper *),
+html[data-text-color]:not([data-text-color="default"]) .text-slate-800:not(.certificate-paper *) {
+  color: var(--app-text-primary) !important;
+}
+
+html[data-text-color]:not([data-text-color="default"]) .text-slate-700:not(.certificate-paper *),
+html[data-text-color]:not([data-text-color="default"]) .text-slate-600:not(.certificate-paper *) {
+  color: var(--app-text-secondary) !important;
+}
+
+html[data-text-color]:not([data-text-color="default"]) .text-slate-500:not(.certificate-paper *),
+html[data-text-color]:not([data-text-color="default"]) .text-slate-400:not(.certificate-paper *) {
+  color: var(--app-text-muted) !important;
+}
+
+html[data-text-color]:not([data-text-color="default"]) input:not([type="color"]),
+html[data-text-color]:not([data-text-color="default"]) select,
+html[data-text-color]:not([data-text-color="default"]) textarea {
+  color: var(--app-text-primary) !important;
+}
+
+/* Custom smooth range slider for KPI progress tracking */
+input[type="range"].kpi-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+input[type="range"].kpi-slider::-webkit-slider-runnable-track {
+  height: 8px;
+  border-radius: 9999px;
+}
+
+input[type="range"].kpi-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 18px;
+  width: 18px;
+  border-radius: 9999px;
+  background: #2563EB;
+  border: 2.5px solid #FFFFFF;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.28);
+  margin-top: -5px;
+  transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+input[type="range"].kpi-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.12);
+}
+
+input[type="range"].kpi-slider:focus-visible::-webkit-slider-thumb {
+  outline: 2px solid #2563EB;
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Preserve authentic ivory stationery appearance for official certificates even in Dark Mode */
+html[data-surface="dark"] .certificate-paper {
+  background-color: #FFFDF8 !important;
+  color: #0F172A !important;
+}
+
+html[data-surface="dark"] .certificate-paper .cert-ink-primary {
+  color: #0F172A !important;
+}
+
+html[data-surface="dark"] .certificate-paper .cert-ink-secondary {
+  color: #475569 !important;
+}
+
+html[data-surface="dark"] .certificate-paper .cert-ink-gold {
+  color: #9A6E26 !important;
+}
+
+html[data-surface="dark"] .certificate-paper .cert-ink-blue {
+  color: #1D4ED8 !important;
+}
+
+@media print {
+  aside,
+  header,
+  .no-print {
+    display: none !important;
+  }
+
+  html,
+  body,
+  .app-shell-bg {
+    background: #FFFFFF !important;
+    color: #0F172A !important;
+  }
+
+  .lg\:pl-64 {
+    padding-left: 0 !important;
+  }
+
+  main {
+    max-width: 100% !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+
+  .report-print-root section {
+    break-inside: avoid;
+    box-shadow: none !important;
+    border-color: #CBD5E1 !important;
+    background: #FFFFFF !important;
+  }
+
+  body.printing-certificate * {
+    visibility: hidden;
+  }
+
+  body.printing-certificate .certificate-print-target,
+  body.printing-certificate .certificate-print-target * {
+    visibility: visible;
+  }
+
+  body.printing-certificate .certificate-print-target {
+    position: fixed !important;
+    inset: 0 !important;
+    width: 100% !important;
+    height: auto !important;
+    margin: 0 !important;
+    padding: 12mm !important;
+    box-shadow: none !important;
+    background: #FFFDF8 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+}

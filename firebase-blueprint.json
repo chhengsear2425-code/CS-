@@ -1,0 +1,470 @@
+{
+  "entities": {
+    "AdminMarker": {
+      "title": "AdminMarker",
+      "description": "Trusted marker document granting HR Admin privileges to a specific user UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "createdAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Employee public directory profile (non-PII) for HR Connect Pro.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "employeeCode": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 32
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "latinName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "initials": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8
+        },
+        "avatarTone": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "avatarUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "role": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "department": {
+          "type": "string",
+          "enum": [
+            "ផ្នែក Owner / Founder",
+            "ផ្នែកធនធានមនុស្ស",
+            "ផ្នែកបច្ចេកវិទ្យា",
+            "ផ្នែកលក់",
+            "ផ្នែកគណនេយ្យ"
+          ]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["កំពុងបម្រើការ", "សាកល្បងការងារ"]
+        },
+        "contractDate": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "manager": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "location": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "kpiScore": {
+          "type": "number"
+        },
+        "completedCourses": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "employeeCode",
+        "name",
+        "latinName",
+        "initials",
+        "avatarTone",
+        "role",
+        "department",
+        "status",
+        "contractDate",
+        "manager",
+        "location",
+        "kpiScore",
+        "completedCourses",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Strictly isolated employee PII (email and phone).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "phone": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "phone", "createdAt", "updatedAt"]
+    },
+    "AttendanceRecord": {
+      "title": "AttendanceRecord",
+      "description": "Daily check-in and check-out record owned by an employee.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "department": {
+          "type": "string",
+          "enum": [
+            "ផ្នែក Owner / Founder",
+            "ផ្នែកធនធានមនុស្ស",
+            "ផ្នែកបច្ចេកវិទ្យា",
+            "ផ្នែកលក់",
+            "ផ្នែកគណនេយ្យ"
+          ]
+        },
+        "checkIn": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20
+        },
+        "checkOut": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20
+        },
+        "status": {
+          "type": "string",
+          "enum": ["មកទាន់ម៉ោង", "មកយឺត", "សុំច្បាប់"]
+        },
+        "date": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "name",
+        "department",
+        "checkIn",
+        "checkOut",
+        "status",
+        "date",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LeaveRequest": {
+      "title": "LeaveRequest",
+      "description": "Employee leave request with terminal approval status locking.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "staffName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "department": {
+          "type": "string",
+          "enum": [
+            "ផ្នែក Owner / Founder",
+            "ផ្នែកធនធានមនុស្ស",
+            "ផ្នែកបច្ចេកវិទ្យា",
+            "ផ្នែកលក់",
+            "ផ្នែកគណនេយ្យ"
+          ]
+        },
+        "leaveType": {
+          "type": "string",
+          "enum": [
+            "ច្បាប់ឈប់សម្រាកប្រចាំឆ្នាំ",
+            "ច្បាប់ឈឺ",
+            "ច្បាប់ធុរៈផ្ទាល់ខ្លួន"
+          ]
+        },
+        "startDate": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30
+        },
+        "endDate": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30
+        },
+        "days": {
+          "type": "number"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "status": {
+          "type": "string",
+          "enum": ["កំពុងរង់ចាំអនុម័ត", "បានអនុម័ត", "បដិសេធ"]
+        },
+        "submittedAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "staffName",
+        "department",
+        "leaveType",
+        "startDate",
+        "endDate",
+        "days",
+        "reason",
+        "status",
+        "submittedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "KpiGoal": {
+      "title": "KpiGoal",
+      "description": "Company OKR or Individual KPI goal tracked in Firestore.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "scope": {
+          "type": "string",
+          "enum": ["company", "individual"]
+        },
+        "owner": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "department": {
+          "type": "string",
+          "enum": [
+            "ផ្នែក Owner / Founder",
+            "ផ្នែកធនធានមនុស្ស",
+            "ផ្នែកបច្ចេកវិទ្យា",
+            "ផ្នែកលក់",
+            "ផ្នែកគណនេយ្យ"
+          ]
+        },
+        "targetMetric": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "deadline": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "progress": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "description",
+        "scope",
+        "owner",
+        "department",
+        "targetMetric",
+        "deadline",
+        "progress",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LmsProgress": {
+      "title": "LmsProgress",
+      "description": "User progress and E-Certificate status for an LMS course.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "courseId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "courseTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "progress": {
+          "type": "number"
+        },
+        "certified": {
+          "type": "boolean"
+        },
+        "quizScore": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "courseId",
+        "courseTitle",
+        "progress",
+        "certified",
+        "quizScore",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminMarker" },
+      "description": "Trusted HR Admin role marker documents."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Employee non-PII profiles keyed by Firebase Auth UID."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Strictly isolated employee PII (email and phone)."
+    },
+    "/attendance/{recordId}": {
+      "schema": { "$ref": "#/entities/AttendanceRecord" },
+      "description": "Employee daily check-in and check-out logs."
+    },
+    "/leaveRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/LeaveRequest" },
+      "description": "Employee leave requests and HR approval status."
+    },
+    "/kpiGoals/{goalId}": {
+      "schema": { "$ref": "#/entities/KpiGoal" },
+      "description": "Company OKRs and individual KPI goals."
+    },
+    "/lmsProgress/{progressId}": {
+      "schema": { "$ref": "#/entities/LmsProgress" },
+      "description": "Employee LMS lesson progress and E-Certificate records."
+    }
+  }
+}

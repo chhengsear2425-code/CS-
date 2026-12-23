@@ -1,0 +1,1122 @@
+import 'dotenv/config';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import express, { NextFunction, Request, Response } from 'express';
+import { createServer as createViteServer } from 'vite';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+function loadFirebaseWebApiKey(): string {
+  try {
+    const configPath = path.resolve(__dirname, 'firebase-applet-config.json');
+    if (!fs.existsSync(configPath)) return '';
+    const parsed = JSON.parse(fs.readFileSync(configPath, 'utf8')) as {
+      apiKey?: unknown;
+    };
+    return typeof parsed.apiKey === 'string' ? parsed.apiKey.trim() : '';
+  } catch {
+    return '';
+  }
+}
+
+const FIREBASE_WEB_API_KEY = loadFirebaseWebApiKey();
+
+const PORT = Number(process.env.PORT) || 3000;
+const IS_PROD = process.env.NODE_ENV === 'production';
+
+// Ephemeral fallback signing key when SESSION_SECRET is unset
+const SESSION_SIGNING_KEY =
+  process.env.SESSION_SECRET && process.env.SESSION_SECRET.trim().length >= 16
+    ? process.env.SESSION_SECRET.trim()
+    : crypto.randomBytes(32).toString('hex');
+
+const SESSION_TTL_MS = 1000 * 60 * 60 * 8; // 8 hours
+const USERNAME_PATTERN = /^[a-zA-Z0-9._-]{3,50}$/;
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const SAFE_AVATAR_PATTERN =
+  /^(https:\/\/.+|\/src\/assets\/images\/[a-zA-Z0-9._-]+|data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+)$/;
+const MAX_AVATAR_LENGTH = 120_000;
+const VALID_DEPARTMENTS = new Set([
+  'ផ្នែក Owner / Founder',
+  'ផ្នែកធនធានមនុស្ស',
+  'ផ្នែកបច្ចេកវិទ្យា',
+  'ផ្នែកលក់',
+  'ផ្នែកគណនេយ្យ',
+]);
+
+function sanitizeAvatarUrl(raw: unknown): string | undefined | null {
+  if (raw === null || raw === '') return null;
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed.length > MAX_AVATAR_LENGTH || !SAFE_AVATAR_PATTERN.test(trimmed)) {
+    return undefined;
+  }
+  return trimmed;
+}
+
+interface ClaimedAdminRecord {
+  username: string;
+  salt: string;
+  hashHex: string;
+}
+
+interface StoredEmployeeAccount {
+  id: string;
+  username: string;
+  name: string;
+  email: string;
+  phone: string;
+  role: string;
+  department: string;
+  avatarUrl?: string;
+  status: 'active' | 'disabled';
+  salt: string;
+  hashHex: string;
+  createdAt: string;
+}
+
+interface SessionPayload {
+  sub: string;
+  accountId: string;
+  role: 'admin' | 'employee';
+  jti: string;
+  exp: number;
+}
+
+// One-time claimed fallback credential (overridden whenever process.env.ADMIN_PASSWORD is set)
+let claimedAdmin: ClaimedAdminRecord | null = null;
+let adminAvatarUrl: string | undefined;
+let adminProfileOverrides: {
+  displayName?: string;
+  role?: string;
+  department?: string;
+  email?: string;
+  phone?: string;
+} = {};
+const employeeAccounts = new Map<string, StoredEmployeeAccount>();
+const revokedTokens = new Set<string>();
+const revokedAccountIds = new Set<string>();
+
+// Simple per-IP rate limiting for auth endpoints
+const RATE_WINDOW_MS = 5 * 60 * 1000;
+const MAX_ATTEMPTS_PER_WINDOW = 20;
+const loginAttempts = new Map<string, { count: number; resetAt: number }>();
+
+function checkRateLimit(ip: string): boolean {
+  const now = Date.now();
+  const entry = loginAttempts.get(ip);
+  if (!entry || entry.resetAt <= now) {
+    loginAttempts.set(ip, { count: 1, resetAt: now + RATE_WINDOW_MS });
+    return true;
+  }
+  if (entry.count >= MAX_ATTEMPTS_PER_WINDOW) {
+    return false;
+  }
+  entry.count += 1;
+  return true;
+}
+
+function getEnvAdminConfig(): { username: string; password: string } | null {
+  const envPassword = process.env.ADMIN_PASSWORD?.trim() || '';
+  if (!envPassword) return null;
+  const envUsername = process.env.ADMIN_USERNAME?.trim() || 'chhengsear';
+  return { username: envUsername, password: envPassword };
+}
+
+function hashPasswordScrypt(password: string, salt: string): Buffer {
+  return crypto.scryptSync(password, salt, 64);
+}
+
+function verifyScryptPassword(password: string, salt: string, hashHex: string): boolean {
+  const derived = hashPasswordScrypt(password, salt);
+  const expected = Buffer.from(hashHex, 'hex');
+  return derived.length === expected.length && crypto.timingSafeEqual(derived, expected);
+}
+
+function generateCryptoTempPassword(length = 10): string {
+  const alphaNum = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const charset = `${alphaNum}#$!`;
+  let out = alphaNum[crypto.randomInt(0, alphaNum.length)];
+  for (let i = 1; i < length; i += 1) {
+    out += charset[crypto.randomInt(0, charset.length)];
+  }
+  return out;
+}
+
+function buildUniqueEmployeeUsername(
+  preferredSources: string[],
+  adminUsername: string | undefined,
+  excludeAccountId?: string
+): string {
+  let base = '';
+  for (const src of preferredSources) {
+    const cleaned = src
+      .toLowerCase()
+      .replace(/[^a-z0-9._-]+/g, '.')
+      .replace(/\.{2,}/g, '.')
+      .replace(/^\.+|\.+$/g, '')
+      .slice(0, 32);
+    if (cleaned.length >= 3) {
+      base = cleaned;
+      break;
+    }
+  }
+  if (!base) {
+    base = `emp.${crypto.randomBytes(3).toString('hex')}`;
+  }
+
+  const isTaken = (candidate: string): boolean => {
+    if (adminUsername && candidate === adminUsername) return true;
+    for (const acc of employeeAccounts.values()) {
+      if (acc.id !== excludeAccountId && acc.username === candidate) return true;
+    }
+    return false;
+  };
+
+  if (!isTaken(base)) return base;
+  for (let suffix = 2; suffix < 999; suffix += 1) {
+    const candidate = `${base.slice(0, 42)}.${suffix}`;
+    if (!isTaken(candidate)) return candidate;
+  }
+  return `emp.${crypto.randomBytes(4).toString('hex')}`;
+}
+
+function timingSafeCompareStrings(a: string, b: string): boolean {
+  const digestA = crypto.createHash('sha256').update(a).digest();
+  const digestB = crypto.createHash('sha256').update(b).digest();
+  return crypto.timingSafeEqual(digestA, digestB);
+}
+
+function signSessionToken(
+  username: string,
+  role: 'admin' | 'employee',
+  accountId: string
+): string {
+  const payload: SessionPayload = {
+    sub: username,
+    accountId,
+    role,
+    jti: crypto.randomBytes(12).toString('hex'),
+    exp: Date.now() + SESSION_TTL_MS,
+  };
+  const encodedPayload = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const signature = crypto
+    .createHmac('sha256', SESSION_SIGNING_KEY)
+    .update(encodedPayload)
+    .digest('base64url');
+  return `${encodedPayload}.${signature}`;
+}
+
+function verifySessionToken(token: string): SessionPayload | null {
+  if (!token || revokedTokens.has(token)) return null;
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [encodedPayload, signature] = parts;
+  const expectedSig = crypto
+    .createHmac('sha256', SESSION_SIGNING_KEY)
+    .update(encodedPayload)
+    .digest('base64url');
+
+  if (!timingSafeCompareStrings(signature, expectedSig)) {
+    return null;
+  }
+
+  try {
+    const payload = JSON.parse(
+      Buffer.from(encodedPayload, 'base64url').toString('utf8')
+    ) as Partial<SessionPayload>;
+    if (
+      typeof payload.sub !== 'string' ||
+      typeof payload.accountId !== 'string' ||
+      (payload.role !== 'admin' && payload.role !== 'employee') ||
+      typeof payload.jti !== 'string' ||
+      typeof payload.exp !== 'number' ||
+      payload.exp <= Date.now()
+    ) {
+      return null;
+    }
+    if (payload.role === 'employee' && revokedAccountIds.has(payload.accountId)) {
+      return null;
+    }
+    return payload as SessionPayload;
+  } catch {
+    return null;
+  }
+}
+
+function extractBearerToken(req: Request): string | null {
+  const header = req.headers.authorization;
+  if (!header || !header.startsWith('Bearer ')) return null;
+  return header.slice('Bearer '.length).trim() || null;
+}
+
+function requireAdminAuth(req: Request, res: Response, next: NextFunction): void {
+  const token = extractBearerToken(req);
+  const verified = token ? verifySessionToken(token) : null;
+  if (!verified || verified.role !== 'admin') {
+    res.status(401).json({
+      error: 'តម្រូវឱ្យចូលប្រើប្រាស់ដោយគណនី Admin ដើម្បីគ្រប់គ្រងគណនីបុគ្គលិក។',
+    });
+    return;
+  }
+  next();
+}
+
+function buildAdminProfile(username: string) {
+  return {
+    id: `admin_${username}`,
+    username,
+    displayName:
+      adminProfileOverrides.displayName ||
+      (username === 'chhengsear' ? 'Chheng Sear (Admin)' : `${username} (Admin)`),
+    role: adminProfileOverrides.role || 'អ្នកគ្រប់គ្រងប្រព័ន្ធ (System Admin)',
+    department: adminProfileOverrides.department || 'ផ្នែកធនធានមនុស្ស',
+    email: adminProfileOverrides.email || `${username}@hrconnect.com.kh`,
+    phone: adminProfileOverrides.phone || '012 888 999',
+    avatarUrl: adminAvatarUrl,
+  };
+}
+
+function toSafeEmployeeAccount(acc: StoredEmployeeAccount) {
+  return {
+    id: acc.id,
+    username: acc.username,
+    name: acc.name,
+    email: acc.email,
+    phone: acc.phone,
+    role: acc.role,
+    department: acc.department,
+    avatarUrl: acc.avatarUrl,
+    status: acc.status,
+    createdAt: acc.createdAt,
+  };
+}
+
+function verifyAdminCredentials(rawUsername: string, rawPassword: string): string | null {
+  const envCfg = getEnvAdminConfig();
+  if (envCfg) {
+    const usernameMatches = timingSafeCompareStrings(
+      rawUsername,
+      envCfg.username.toLowerCase()
+    );
+    const passwordMatches = timingSafeCompareStrings(rawPassword, envCfg.password);
+    return usernameMatches && passwordMatches ? envCfg.username.toLowerCase() : null;
+  }
+  if (claimedAdmin) {
+    const usernameMatches = timingSafeCompareStrings(rawUsername, claimedAdmin.username);
+    const passwordMatches = verifyScryptPassword(
+      rawPassword,
+      claimedAdmin.salt,
+      claimedAdmin.hashHex
+    );
+    return usernameMatches && passwordMatches ? claimedAdmin.username : null;
+  }
+  return null;
+}
+
+async function startServer() {
+  const app = express();
+  app.set('trust proxy', 1);
+  app.use(express.json({ limit: '200kb' }));
+
+  // Check whether Admin credentials are configured via Secrets or claimed
+  app.get('/api/admin/status', (_req: Request, res: Response) => {
+    const envCfg = getEnvAdminConfig();
+    if (envCfg) {
+      res.json({
+        configured: true,
+        mode: 'env',
+        usernameHint: envCfg.username,
+        employeeAccountCount: employeeAccounts.size,
+      });
+      return;
+    }
+    if (claimedAdmin) {
+      res.json({
+        configured: true,
+        mode: 'claimed',
+        usernameHint: claimedAdmin.username,
+        employeeAccountCount: employeeAccounts.size,
+      });
+      return;
+    }
+    res.json({
+      configured: false,
+      mode: 'unclaimed',
+      usernameHint: 'chhengsear',
+      employeeAccountCount: employeeAccounts.size,
+    });
+  });
+
+  // First-run one-time Admin bootstrap route (locked once claimed or when env secret is set)
+  app.post('/api/admin/setup', (req: Request, res: Response) => {
+    const clientIp = req.ip || 'unknown';
+    if (!checkRateLimit(clientIp)) {
+      res.status(429).json({
+        error: 'ការព្យាយាមច្រើនដងពេក។ សូមរង់ចាំបន្តិចរួចសាកល្បងម្តងទៀត។',
+      });
+      return;
+    }
+
+    if (getEnvAdminConfig() || claimedAdmin) {
+      res.status(409).json({
+        error: 'គណនី Admin ត្រូវបានកំណត់រួចរាល់ហើយ។ សូមប្រើផ្ទាំងចូលប្រើប្រាស់។',
+      });
+      return;
+    }
+
+    const rawUsername = typeof req.body?.username === 'string' ? req.body.username.trim() : '';
+    const rawPassword = typeof req.body?.password === 'string' ? req.body.password : '';
+
+    if (!USERNAME_PATTERN.test(rawUsername)) {
+      res.status(400).json({
+        error: 'ឈ្មោះគណនី (Username) ត្រូវមានពី ៣ ដល់ ៥០ តួអក្សរ (អក្សរឡាតាំង លេខ . _ -)។',
+      });
+      return;
+    }
+
+    if (rawPassword.length < 8 || rawPassword.length > 128) {
+      res.status(400).json({
+        error: 'ពាក្យសម្ងាត់ Admin ត្រូវមានយ៉ាងតិច ៨ តួអក្សរ។',
+      });
+      return;
+    }
+
+    const normalizedUsername = rawUsername.toLowerCase();
+    const salt = crypto.randomBytes(16).toString('hex');
+    const hashHex = hashPasswordScrypt(rawPassword, salt).toString('hex');
+    claimedAdmin = {
+      username: normalizedUsername,
+      salt,
+      hashHex,
+    };
+
+    const profile = buildAdminProfile(normalizedUsername);
+    const token = signSessionToken(normalizedUsername, 'admin', profile.id);
+    res.status(201).json({
+      token,
+      accountType: 'admin',
+      admin: profile,
+      user: profile,
+    });
+  });
+
+  // Unified login for Admin OR Admin-created Employee accounts
+  const handlePasswordLogin = (req: Request, res: Response) => {
+    const clientIp = req.ip || 'unknown';
+    if (!checkRateLimit(clientIp)) {
+      res.status(429).json({
+        error: 'ការព្យាយាមចូលច្រើនដងពេក។ សូមរង់ចាំបន្តិចរួចសាកល្បងម្តងទៀត។',
+      });
+      return;
+    }
+
+    const rawIdentifier =
+      typeof req.body?.username === 'string'
+        ? req.body.username.trim().toLowerCase()
+        : typeof req.body?.identifier === 'string'
+          ? req.body.identifier.trim().toLowerCase()
+          : '';
+    const rawPassword = typeof req.body?.password === 'string' ? req.body.password : '';
+
+    if (!rawIdentifier || !rawPassword) {
+      res.status(400).json({
+        error: 'សូមបញ្ចូល Username (ឬ Email) និង Password។',
+      });
+      return;
+    }
+
+    // 1. Check Admin credentials first
+    const matchedAdminUsername = verifyAdminCredentials(rawIdentifier, rawPassword);
+    if (matchedAdminUsername) {
+      const profile = buildAdminProfile(matchedAdminUsername);
+      const token = signSessionToken(matchedAdminUsername, 'admin', profile.id);
+      res.json({
+        token,
+        accountType: 'admin',
+        admin: profile,
+        user: profile,
+      });
+      return;
+    }
+
+    // 2. Check Admin-created Employee accounts (match by username or email)
+    for (const acc of employeeAccounts.values()) {
+      const idMatches =
+        timingSafeCompareStrings(rawIdentifier, acc.username) ||
+        (acc.email && timingSafeCompareStrings(rawIdentifier, acc.email.toLowerCase()));
+
+      if (idMatches) {
+        if (acc.status !== 'active') {
+          res.status(403).json({
+            error: 'គណនីបុគ្គលិកនេះត្រូវបានផ្អាកជាបណ្តោះអាសន្ន។ សូមទាក់ទងផ្នែក HR។',
+          });
+          return;
+        }
+        if (verifyScryptPassword(rawPassword, acc.salt, acc.hashHex)) {
+          const safeEmp = toSafeEmployeeAccount(acc);
+          const token = signSessionToken(acc.username, 'employee', acc.id);
+          res.json({
+            token,
+            accountType: 'employee',
+            user: {
+              id: safeEmp.id,
+              username: safeEmp.username,
+              displayName: safeEmp.name,
+              role: safeEmp.role,
+              department: safeEmp.department,
+              email: safeEmp.email,
+              phone: safeEmp.phone,
+              avatarUrl: safeEmp.avatarUrl,
+            },
+          });
+          return;
+        }
+        break;
+      }
+    }
+
+    res.status(401).json({
+      error: 'Username ឬ Password មិនត្រឹមត្រូវទេ។ សូមពិនិត្យម្តងទៀត។',
+    });
+  };
+
+  app.post('/api/admin/login', handlePasswordLogin);
+  app.post('/api/auth/login', handlePasswordLogin);
+
+  // Verify Google/Gmail Firebase ID token against Admin-created employee accounts
+  app.post('/api/auth/gmail-verify', async (req: Request, res: Response) => {
+    const clientIp = req.ip || 'unknown';
+    if (!checkRateLimit(clientIp)) {
+      res.status(429).json({
+        error: 'ការព្យាយាមចូលច្រើនដងពេក។ សូមរង់ចាំបន្តិចរួចសាកល្បងម្តងទៀត។',
+      });
+      return;
+    }
+
+    const idToken = typeof req.body?.idToken === 'string' ? req.body.idToken.trim() : '';
+    if (!idToken || idToken.length > 8192) {
+      res.status(400).json({ error: 'Token ផ្ទៀងផ្ទាត់ Gmail មិនត្រឹមត្រូវទេ។' });
+      return;
+    }
+
+    if (!FIREBASE_WEB_API_KEY) {
+      res.status(503).json({
+        error: 'ប្រព័ន្ធផ្ទៀងផ្ទាត់ Gmail មិនទាន់បានកំណត់រចនាសម្ព័ន្ធទេ។',
+      });
+      return;
+    }
+
+    try {
+      const lookupRes = await fetch(
+        `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(FIREBASE_WEB_API_KEY)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ idToken }),
+        }
+      );
+
+      if (!lookupRes.ok) {
+        res.status(401).json({
+          error: 'មិនអាចផ្ទៀងផ្ទាត់គណនី Google / Gmail បានទេ។ សូមព្យាយាមម្តងទៀត។',
+        });
+        return;
+      }
+
+      const lookupData = (await lookupRes.json()) as {
+        users?: Array<{ email?: string; emailVerified?: boolean }>;
+      };
+      const verifiedUser = lookupData.users?.[0];
+      const verifiedEmail = verifiedUser?.email?.trim().toLowerCase() || '';
+
+      if (!verifiedEmail || verifiedUser?.emailVerified !== true) {
+        res.status(403).json({
+          error: 'គណនី Gmail នេះមិនទាន់បានផ្ទៀងផ្ទាត់អ៊ីមែលត្រឹមត្រូវទេ។',
+        });
+        return;
+      }
+
+      for (const acc of employeeAccounts.values()) {
+        if (acc.email && timingSafeCompareStrings(verifiedEmail, acc.email.toLowerCase())) {
+          if (acc.status !== 'active') {
+            res.status(403).json({
+              error: 'គណនីបុគ្គលិកនេះត្រូវបានផ្អាកជាបណ្តោះអាសន្ន។ សូមទាក់ទងផ្នែក HR។',
+            });
+            return;
+          }
+          res.json({
+            authorized: true,
+            account: toSafeEmployeeAccount(acc),
+          });
+          return;
+        }
+      }
+
+      res.status(403).json({
+        error:
+          'គណនី Gmail នេះមិនទាន់ត្រូវបានបង្កើតដោយ Admin នៅឡើយទេ។ សូមទាក់ទងអ្នកគ្រប់គ្រងប្រព័ន្ធ (Admin) ដើម្បីបង្កើតគណនីឱ្យអ្នកជាមុនសិន។',
+      });
+    } catch {
+      res.status(502).json({
+        error: 'មិនអាចភ្ជាប់ទៅសេវាផ្ទៀងផ្ទាត់ Gmail បានទេ។ សូមព្យាយាមម្តងទៀត។',
+      });
+    }
+  });
+
+  // Verify Bearer token
+  app.get('/api/admin/me', (req: Request, res: Response) => {
+    const token = extractBearerToken(req);
+    const verified = token ? verifySessionToken(token) : null;
+    if (!verified) {
+      res.status(401).json({ error: 'សម័យប្រើប្រាស់ផុតកំណត់ ឬមិនត្រឹមត្រូវ។' });
+      return;
+    }
+    if (verified.role === 'admin') {
+      res.json({ accountType: 'admin', admin: buildAdminProfile(verified.sub) });
+      return;
+    }
+    const emp = employeeAccounts.get(verified.accountId);
+    if (!emp || emp.status !== 'active') {
+      res.status(401).json({ error: 'គណនីមិនសកម្ម ឬត្រូវបានលុប។' });
+      return;
+    }
+    res.json({ accountType: 'employee', user: toSafeEmployeeAccount(emp) });
+  });
+
+  // Update own avatar for any authenticated server user (Admin or Employee)
+  app.patch('/api/auth/me/avatar', (req: Request, res: Response) => {
+    const token = extractBearerToken(req);
+    const verified = token ? verifySessionToken(token) : null;
+    if (!verified) {
+      res.status(401).json({ error: 'សម័យប្រើប្រាស់ផុតកំណត់ ឬមិនត្រឹមត្រូវ។' });
+      return;
+    }
+
+    const sanitized = sanitizeAvatarUrl(req.body?.avatarUrl);
+    if (sanitized === undefined) {
+      res.status(400).json({ error: 'ទម្រង់រូបភាព Profile មិនត្រឹមត្រូវ ឬមានទំហំធំពេក។' });
+      return;
+    }
+
+    if (verified.role === 'admin') {
+      adminAvatarUrl = sanitized || undefined;
+      res.json({ avatarUrl: adminAvatarUrl || null });
+      return;
+    }
+
+    const emp = employeeAccounts.get(verified.accountId);
+    if (!emp || emp.status !== 'active') {
+      res.status(404).json({ error: 'រកមិនឃើញគណនីបុគ្គលិកនេះទេ។' });
+      return;
+    }
+    emp.avatarUrl = sanitized || undefined;
+    res.json({ avatarUrl: emp.avatarUrl || null });
+  });
+
+  // Update own profile for any authenticated server user (Admin or Employee)
+  app.patch('/api/auth/me/profile', (req: Request, res: Response) => {
+    const token = extractBearerToken(req);
+    const verified = token ? verifySessionToken(token) : null;
+    if (!verified) {
+      res.status(401).json({ error: 'សម័យប្រើប្រាស់ផុតកំណត់ ឬមិនត្រឹមត្រូវ។' });
+      return;
+    }
+
+    const rawName = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+    const rawRole = typeof req.body?.role === 'string' ? req.body.role.trim() : '';
+    const rawDepartment =
+      typeof req.body?.department === 'string' ? req.body.department.trim() : '';
+    const rawPhone = typeof req.body?.phone === 'string' ? req.body.phone.trim() : '';
+    const rawEmail =
+      typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+
+    if (!rawName || rawName.length > 100) {
+      res.status(400).json({ error: 'សូមបញ្ចូលឈ្មោះឱ្យត្រឹមត្រូវ (មិនលើស ១០០ តួអក្សរ)។' });
+      return;
+    }
+    if (rawDepartment && !VALID_DEPARTMENTS.has(rawDepartment)) {
+      res.status(400).json({ error: 'សូមជ្រើសរើសផ្នែកការងារឱ្យត្រឹមត្រូវ។' });
+      return;
+    }
+    if (rawEmail && (!EMAIL_PATTERN.test(rawEmail) || rawEmail.length > 160)) {
+      res.status(400).json({ error: 'ទម្រង់អ៊ីមែលមិនត្រឹមត្រូវទេ។' });
+      return;
+    }
+
+    if (verified.role === 'admin') {
+      adminProfileOverrides = {
+        ...adminProfileOverrides,
+        displayName: rawName,
+        role: rawRole ? rawRole.slice(0, 100) : adminProfileOverrides.role,
+        department: rawDepartment || adminProfileOverrides.department,
+        phone: rawPhone ? rawPhone.slice(0, 40) : adminProfileOverrides.phone,
+        email: rawEmail || adminProfileOverrides.email,
+      };
+      res.json({ profile: buildAdminProfile(verified.sub) });
+      return;
+    }
+
+    const emp = employeeAccounts.get(verified.accountId);
+    if (!emp || emp.status !== 'active') {
+      res.status(404).json({ error: 'រកមិនឃើញគណនីបុគ្គលិកនេះទេ។' });
+      return;
+    }
+    emp.name = rawName;
+    if (rawRole) emp.role = rawRole.slice(0, 100);
+    if (rawPhone) emp.phone = rawPhone.slice(0, 40);
+    res.json({ account: toSafeEmployeeAccount(emp) });
+  });
+
+  // Revoke Bearer token on logout
+  const handleLogout = (req: Request, res: Response) => {
+    const token = extractBearerToken(req);
+    if (token) {
+      revokedTokens.add(token);
+    }
+    res.json({ ok: true });
+  };
+  app.post('/api/admin/logout', handleLogout);
+  app.post('/api/auth/logout', handleLogout);
+
+  // ---------------------------------------------------------
+  // Admin-Protected Employee Account Management Routes
+  // ---------------------------------------------------------
+
+  app.get('/api/accounts', requireAdminAuth, (_req: Request, res: Response) => {
+    const list = Array.from(employeeAccounts.values())
+      .map(toSafeEmployeeAccount)
+      .reverse();
+    res.json({ accounts: list });
+  });
+
+  app.post('/api/accounts', requireAdminAuth, (req: Request, res: Response) => {
+    const rawUsername =
+      typeof req.body?.username === 'string' ? req.body.username.trim().toLowerCase() : '';
+    const rawPassword = typeof req.body?.password === 'string' ? req.body.password : '';
+    const rawName = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+    const rawDepartment =
+      typeof req.body?.department === 'string' ? req.body.department.trim() : '';
+    const rawRole = typeof req.body?.role === 'string' ? req.body.role.trim() : '';
+    const rawEmail =
+      typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const rawPhone = typeof req.body?.phone === 'string' ? req.body.phone.trim() : '';
+    const hasAvatarField = req.body && 'avatarUrl' in req.body && req.body.avatarUrl !== undefined;
+    const sanitizedAvatar = hasAvatarField ? sanitizeAvatarUrl(req.body.avatarUrl) : null;
+    if (hasAvatarField && sanitizedAvatar === undefined) {
+      res.status(400).json({ error: 'ទម្រង់រូបភាព Profile មិនត្រឹមត្រូវ ឬមានទំហំធំពេក។' });
+      return;
+    }
+
+    if (!rawName || rawName.length > 100) {
+      res.status(400).json({ error: 'សូមបញ្ចូលឈ្មោះបុគ្គលិកឱ្យត្រឹមត្រូវ (មិនលើស ១០០ តួអក្សរ)។' });
+      return;
+    }
+
+    if (!USERNAME_PATTERN.test(rawUsername)) {
+      res.status(400).json({
+        error: 'Username ត្រូវមានពី ៣ ដល់ ៥០ តួអក្សរ (អក្សរឡាតាំង លេខ . _ -)។',
+      });
+      return;
+    }
+
+    if (rawPassword.length < 6 || rawPassword.length > 128) {
+      res.status(400).json({
+        error: 'ពាក្យសម្ងាត់សម្រាប់បុគ្គលិកត្រូវមានយ៉ាងតិច ៦ តួអក្សរ។',
+      });
+      return;
+    }
+
+    if (!VALID_DEPARTMENTS.has(rawDepartment)) {
+      res.status(400).json({ error: 'សូមជ្រើសរើសផ្នែកការងារឱ្យត្រឹមត្រូវ។' });
+      return;
+    }
+
+    if (rawEmail && (!EMAIL_PATTERN.test(rawEmail) || rawEmail.length > 160)) {
+      res.status(400).json({ error: 'ទម្រង់អ៊ីមែលមិនត្រឹមត្រូវទេ។' });
+      return;
+    }
+
+    const envCfg = getEnvAdminConfig();
+    const adminUsername = envCfg?.username.toLowerCase() || claimedAdmin?.username;
+    if (adminUsername && rawUsername === adminUsername) {
+      res.status(409).json({ error: 'Username នេះត្រូវបានប្រើដោយគណនី Admin រួចហើយ។' });
+      return;
+    }
+
+    for (const existing of employeeAccounts.values()) {
+      if (existing.username === rawUsername) {
+        res.status(409).json({
+          error: `Username «${rawUsername}» មានគណនីរួចហើយ។ សូមជ្រើសរើស Username ផ្សេង។`,
+        });
+        return;
+      }
+      if (rawEmail && existing.email && existing.email.toLowerCase() === rawEmail) {
+        res.status(409).json({
+          error: `អ៊ីមែល «${rawEmail}» ត្រូវបានប្រើសម្រាប់គណនីផ្សេងរួចហើយ។`,
+        });
+        return;
+      }
+    }
+
+    const id = `emp_${crypto.randomBytes(6).toString('hex')}`;
+    const salt = crypto.randomBytes(16).toString('hex');
+    const hashHex = hashPasswordScrypt(rawPassword, salt).toString('hex');
+
+    const record: StoredEmployeeAccount = {
+      id,
+      username: rawUsername,
+      name: rawName,
+      email: rawEmail || `${rawUsername}@hrconnect.com.kh`,
+      phone: rawPhone.slice(0, 40) || '012 000 000',
+      role: rawRole.slice(0, 100) || 'បុគ្គលិក',
+      department: rawDepartment,
+      avatarUrl: sanitizedAvatar || undefined,
+      status: 'active',
+      salt,
+      hashHex,
+      createdAt: new Date().toLocaleDateString('en-GB'),
+    };
+
+    employeeAccounts.set(id, record);
+    revokedAccountIds.delete(id);
+
+    res.status(201).json({ account: toSafeEmployeeAccount(record) });
+  });
+
+  interface IssueStaffInput {
+    id?: unknown;
+    employeeCode?: unknown;
+    name?: unknown;
+    latinName?: unknown;
+    email?: unknown;
+    phone?: unknown;
+    role?: unknown;
+    department?: unknown;
+    avatarUrl?: unknown;
+  }
+
+  function issueOneEmployeeCredential(input: IssueStaffInput): {
+    account: ReturnType<typeof toSafeEmployeeAccount>;
+    username: string;
+    password: string;
+    action: 'created' | 'reset';
+    employeeCode: string;
+  } | { error: string; statusCode: number } {
+    const rawId = typeof input.id === 'string' ? input.id.trim() : '';
+    if (rawId.startsWith('admin_')) {
+      return {
+        error: 'មិនអាចកំណត់ពាក្យសម្ងាត់គណនី Admin តាមផ្លូវនេះបានទេ។',
+        statusCode: 400,
+      };
+    }
+
+    const rawName = typeof input.name === 'string' ? input.name.trim() : '';
+    if (!rawName || rawName.length > 100) {
+      return { error: 'ឈ្មោះបុគ្គលិកមិនត្រឹមត្រូវទេ។', statusCode: 400 };
+    }
+
+    const rawDepartment =
+      typeof input.department === 'string' && VALID_DEPARTMENTS.has(input.department.trim())
+        ? input.department.trim()
+        : 'ផ្នែកធនធានមនុស្ស';
+    const rawRole =
+      typeof input.role === 'string' && input.role.trim()
+        ? input.role.trim().slice(0, 100)
+        : 'បុគ្គលិក';
+    const rawEmail =
+      typeof input.email === 'string' && EMAIL_PATTERN.test(input.email.trim().toLowerCase())
+        ? input.email.trim().toLowerCase().slice(0, 160)
+        : '';
+    const rawPhone =
+      typeof input.phone === 'string' && input.phone.trim()
+        ? input.phone.trim().slice(0, 40)
+        : '012 000 000';
+    const rawLatin = typeof input.latinName === 'string' ? input.latinName.trim() : '';
+    const rawCode = typeof input.employeeCode === 'string' ? input.employeeCode.trim() : '';
+    const sanitizedAvatar = sanitizeAvatarUrl(input.avatarUrl);
+
+    const envCfg = getEnvAdminConfig();
+    const adminUsername = envCfg?.username.toLowerCase() || claimedAdmin?.username;
+
+    // Locate existing employee account by id or email
+    let existing: StoredEmployeeAccount | undefined = rawId
+      ? employeeAccounts.get(rawId)
+      : undefined;
+    if (!existing && rawEmail) {
+      for (const acc of employeeAccounts.values()) {
+        if (acc.email && acc.email.toLowerCase() === rawEmail) {
+          existing = acc;
+          break;
+        }
+      }
+    }
+
+    const tempPassword = generateCryptoTempPassword(10);
+    const salt = crypto.randomBytes(16).toString('hex');
+    const hashHex = hashPasswordScrypt(tempPassword, salt).toString('hex');
+
+    if (existing) {
+      existing.salt = salt;
+      existing.hashHex = hashHex;
+      existing.status = 'active';
+      existing.name = rawName;
+      existing.role = rawRole;
+      existing.department = rawDepartment;
+      existing.phone = rawPhone;
+      if (sanitizedAvatar) existing.avatarUrl = sanitizedAvatar;
+      revokedAccountIds.delete(existing.id);
+
+      return {
+        account: toSafeEmployeeAccount(existing),
+        username: existing.username,
+        password: tempPassword,
+        action: 'reset',
+        employeeCode: rawCode,
+      };
+    }
+
+    const emailPrefix = rawEmail ? rawEmail.split('@')[0] : '';
+    const username = buildUniqueEmployeeUsername(
+      [emailPrefix, rawLatin, rawCode],
+      adminUsername
+    );
+    const id = `emp_${crypto.randomBytes(6).toString('hex')}`;
+    const record: StoredEmployeeAccount = {
+      id,
+      username,
+      name: rawName,
+      email: rawEmail || `${username}@hrconnect.com.kh`,
+      phone: rawPhone,
+      role: rawRole,
+      department: rawDepartment,
+      avatarUrl: sanitizedAvatar || undefined,
+      status: 'active',
+      salt,
+      hashHex,
+      createdAt: new Date().toLocaleDateString('en-GB'),
+    };
+
+    employeeAccounts.set(id, record);
+    revokedAccountIds.delete(id);
+
+    return {
+      account: toSafeEmployeeAccount(record),
+      username: record.username,
+      password: tempPassword,
+      action: 'created',
+      employeeCode: rawCode,
+    };
+  }
+
+  // Admin-only: Issue or reset one-time temporary credentials for a single employee
+  app.post('/api/accounts/issue-credentials', requireAdminAuth, (req: Request, res: Response) => {
+    const clientIp = req.ip || 'unknown';
+    if (!checkRateLimit(clientIp)) {
+      res.status(429).json({
+        error: 'ការស្នើសុំច្រើនដងពេក។ សូមរង់ចាំបន្តិចរួចសាកល្បងម្តងទៀត។',
+      });
+      return;
+    }
+
+    const result = issueOneEmployeeCredential((req.body || {}) as IssueStaffInput);
+    if ('error' in result) {
+      res.status(result.statusCode).json({ error: result.error });
+      return;
+    }
+
+    res.json({
+      account: result.account,
+      username: result.username,
+      password: result.password,
+      action: result.action,
+    });
+  });
+
+  // Admin-only: Bulk issue/reset one-time temporary credentials for a list of employees
+  app.post(
+    '/api/accounts/bulk-issue-credentials',
+    requireAdminAuth,
+    (req: Request, res: Response) => {
+      const clientIp = req.ip || 'unknown';
+      if (!checkRateLimit(clientIp)) {
+        res.status(429).json({
+          error: 'ការស្នើសុំច្រើនដងពេក។ សូមរង់ចាំបន្តិចរួចសាកល្បងម្តងទៀត។',
+        });
+        return;
+      }
+
+      const rawStaff = Array.isArray(req.body?.staff) ? req.body.staff : [];
+      if (rawStaff.length === 0 || rawStaff.length > 100) {
+        res.status(400).json({
+          error: 'បញ្ជីបុគ្គលិកត្រូវមានយ៉ាងតិច ១ នាក់ និងមិនលើស ១០០ នាក់។',
+        });
+        return;
+      }
+
+      const credentials: Array<{
+        employeeCode: string;
+        name: string;
+        role: string;
+        department: string;
+        email: string;
+        phone: string;
+        username: string;
+        password: string;
+        action: 'created' | 'reset';
+      }> = [];
+
+      for (const item of rawStaff as IssueStaffInput[]) {
+        const result = issueOneEmployeeCredential(item || {});
+        if (!('error' in result)) {
+          credentials.push({
+            employeeCode: result.employeeCode,
+            name: result.account.name,
+            role: result.account.role,
+            department: result.account.department,
+            email: result.account.email,
+            phone: result.account.phone,
+            username: result.username,
+            password: result.password,
+            action: result.action,
+          });
+        }
+      }
+
+      if (credentials.length === 0) {
+        res.status(400).json({
+          error: 'មិនមានគណនីបុគ្គលិកដែលអាចបង្កើត ឬទាញយកបានទេ។',
+        });
+        return;
+      }
+
+      res.json({ credentials });
+    }
+  );
+
+  app.patch('/api/accounts/:id/avatar', requireAdminAuth, (req: Request, res: Response) => {
+    const id = typeof req.params.id === 'string' ? req.params.id : '';
+    const acc = employeeAccounts.get(id);
+    if (!acc) {
+      res.status(404).json({ error: 'រកមិនឃើញគណនីបុគ្គលិកនេះទេ។' });
+      return;
+    }
+
+    const sanitized = sanitizeAvatarUrl(req.body?.avatarUrl);
+    if (sanitized === undefined) {
+      res.status(400).json({ error: 'ទម្រង់រូបភាព Profile មិនត្រឹមត្រូវ ឬមានទំហំធំពេក។' });
+      return;
+    }
+
+    acc.avatarUrl = sanitized || undefined;
+    res.json({ account: toSafeEmployeeAccount(acc) });
+  });
+
+  app.patch('/api/accounts/:id', requireAdminAuth, (req: Request, res: Response) => {
+    const id = typeof req.params.id === 'string' ? req.params.id : '';
+    const acc = employeeAccounts.get(id);
+    if (!acc) {
+      res.status(404).json({ error: 'រកមិនឃើញគណនីបុគ្គលិកនេះទេ។' });
+      return;
+    }
+
+    const rawName = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+    const rawRole = typeof req.body?.role === 'string' ? req.body.role.trim() : '';
+    const rawDepartment =
+      typeof req.body?.department === 'string' ? req.body.department.trim() : '';
+    const rawPhone = typeof req.body?.phone === 'string' ? req.body.phone.trim() : '';
+    const rawEmail =
+      typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+
+    if (!rawName || rawName.length > 100) {
+      res.status(400).json({ error: 'សូមបញ្ចូលឈ្មោះបុគ្គលិកឱ្យត្រឹមត្រូវ (មិនលើស ១០០ តួអក្សរ)។' });
+      return;
+    }
+    if (rawDepartment && !VALID_DEPARTMENTS.has(rawDepartment)) {
+      res.status(400).json({ error: 'សូមជ្រើសរើសផ្នែកការងារឱ្យត្រឹមត្រូវ។' });
+      return;
+    }
+    if (rawEmail && (!EMAIL_PATTERN.test(rawEmail) || rawEmail.length > 160)) {
+      res.status(400).json({ error: 'ទម្រង់អ៊ីមែលមិនត្រឹមត្រូវទេ។' });
+      return;
+    }
+    if (rawEmail) {
+      for (const existing of employeeAccounts.values()) {
+        if (existing.id !== id && existing.email.toLowerCase() === rawEmail) {
+          res.status(409).json({
+            error: `អ៊ីមែល «${rawEmail}» ត្រូវបានប្រើសម្រាប់គណនីផ្សេងរួចហើយ។`,
+          });
+          return;
+        }
+      }
+    }
+
+    acc.name = rawName;
+    if (rawRole) acc.role = rawRole.slice(0, 100);
+    if (rawDepartment) acc.department = rawDepartment;
+    if (rawPhone) acc.phone = rawPhone.slice(0, 40);
+    if (rawEmail) acc.email = rawEmail;
+
+    res.json({ account: toSafeEmployeeAccount(acc) });
+  });
+
+  app.patch('/api/accounts/:id/status', requireAdminAuth, (req: Request, res: Response) => {
+    const id = typeof req.params.id === 'string' ? req.params.id : '';
+    const acc = employeeAccounts.get(id);
+    if (!acc) {
+      res.status(404).json({ error: 'រកមិនឃើញគណនីបុគ្គលិកនេះទេ។' });
+      return;
+    }
+
+    const nextStatus = req.body?.status;
+    if (nextStatus !== 'active' && nextStatus !== 'disabled') {
+      res.status(400).json({ error: 'ស្ថានភាពគណនីមិនត្រឹមត្រូវទេ។' });
+      return;
+    }
+
+    acc.status = nextStatus;
+    if (nextStatus === 'disabled') {
+      revokedAccountIds.add(id);
+    } else {
+      revokedAccountIds.delete(id);
+    }
+
+    res.json({ account: toSafeEmployeeAccount(acc) });
+  });
+
+  app.delete('/api/accounts/:id', requireAdminAuth, (req: Request, res: Response) => {
+    const id = typeof req.params.id === 'string' ? req.params.id : '';
+    if (!employeeAccounts.has(id)) {
+      res.status(404).json({ error: 'រកមិនឃើញគណនីបុគ្គលិកនេះទេ។' });
+      return;
+    }
+    employeeAccounts.delete(id);
+    revokedAccountIds.add(id);
+    res.json({ ok: true });
+  });
+
+  // Mount Vite middleware in development, or serve built dist in production
+  if (!IS_PROD) {
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(__dirname, 'dist');
+    app.use(express.static(distDir));
+    app.get('*', (_req: Request, res: Response) => {
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`HR Connect Pro server running on http://0.0.0.0:${PORT}`);
+  });
+}
+
+void startServer();

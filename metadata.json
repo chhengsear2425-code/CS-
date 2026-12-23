@@ -1,0 +1,8 @@
+{
+  "name": "HR Connect Pro",
+  "description": "ប្រព័ន្ធគ្រប់គ្រងធនធានមនុស្សឌីជីថលទំនើបសម្រាប់ការតាមដានវត្តមាន KPI & OKRs ការបណ្តុះបណ្តាល LMS និងប្រវត្តិរូបបុគ្គលិក។",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
