@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowRight,
   AlertCircle,
@@ -7,8 +7,6 @@ import {
   Eye,
   EyeOff,
   KeyRound,
-  Pause,
-  Play,
 } from 'lucide-react';
 import { Department } from '../types/hr';
 import {
@@ -84,20 +82,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
   const [localError, setLocalError] = useState('');
   const [videoFailed, setVideoFailed] = useState(false);
-  const [videoPaused, setVideoPaused] = useState(false);
   const [coverFailed, setCoverFailed] = useState(false);
-  const bgVideoRef = useRef<HTMLVideoElement>(null);
-
-  const handleToggleVideoPlayback = () => {
-    const videoEl = bgVideoRef.current;
-    if (!videoEl) return;
-    if (videoEl.paused) {
-      void videoEl.play().then(() => setVideoPaused(false)).catch(() => {});
-    } else {
-      videoEl.pause();
-      setVideoPaused(true);
-    }
-  };
 
   useEffect(() => {
     let active = true;
@@ -182,7 +167,6 @@ export const LoginView: React.FC<LoginViewProps> = ({
       <div className="relative hidden lg:flex lg:w-[48%] xl:w-[52%] bg-slate-900 overflow-hidden flex-col justify-between p-10 xl:p-14">
         {!videoFailed ? (
           <video
-            ref={bgVideoRef}
             src="/assets/office-bg.mp4"
             poster="/assets/office-poster.jpg"
             autoPlay
@@ -191,7 +175,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
             playsInline
             preload="auto"
             onError={() => setVideoFailed(true)}
-            className="absolute inset-0 w-full h-full object-cover opacity-60"
+            className="absolute inset-0 w-full h-full object-cover opacity-60 pointer-events-none"
             aria-hidden="true"
           />
         ) : (
@@ -210,49 +194,18 @@ export const LoginView: React.FC<LoginViewProps> = ({
           aria-hidden="true"
         />
 
-        {/* Brand Header & Subtle Video Control */}
-        <div className="relative z-10 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <span className="w-12 h-12 rounded-2xl bg-[#2563EB] shadow-md flex items-center justify-center shrink-0">
-              <svg
-                viewBox="0 0 32 32"
-                className="w-10 h-10 text-white"
-                aria-hidden="true"
-              >
-                <text
-                  x="16"
-                  y="22.5"
-                  textAnchor="middle"
-                  fill="currentColor"
-                  fontFamily="system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
-                  fontWeight="800"
-                  fontSize="19"
-                  letterSpacing="-0.5"
-                >
-                  CS
-                </text>
-              </svg>
-            </span>
-            <span className="text-xl font-bold tracking-tight text-white truncate">
-              កម្មវិធី គ្រប់គ្រងបុគ្គលិក
-            </span>
-          </div>
-
-          {!videoFailed && (
-            <button
-              type="button"
-              onClick={handleToggleVideoPlayback}
-              title={videoPaused ? 'ចាក់វីដេអូផ្ទៃខាងក្រោយ' : 'ផ្អាកវីដេអូផ្ទៃខាងក្រោយ'}
-              aria-label={videoPaused ? 'ចាក់វីដេអូផ្ទៃខាងក្រោយ' : 'ផ្អាកវីដេអូផ្ទៃខាងក្រោយ'}
-              className="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 backdrop-blur-sm border border-white/15 text-white/90 flex items-center justify-center transition-colors shrink-0"
-            >
-              {videoPaused ? (
-                <Play className="w-4 h-4 translate-x-[1px]" />
-              ) : (
-                <Pause className="w-4 h-4" />
-              )}
-            </button>
-          )}
+        {/* Brand Header */}
+        <div className="relative z-10 flex items-center gap-3.5 min-w-0">
+          <span className="h-14 flex items-center justify-center shrink-0 overflow-hidden">
+            <img
+              src="/assets/aistudio/Logo___.______74f9758e.png"
+              alt="សាកលវិទ្យាល័យភូមិន្ទភ្នំពេញ - អប់រំពេញមួយជីវិត"
+              className="h-24 w-auto max-w-none object-contain"
+            />
+          </span>
+          <span className="text-xl font-bold tracking-tight text-white truncate">
+            កម្មវិធី គ្រប់គ្រងបុគ្គលិក
+          </span>
         </div>
 
         {/* Bottom Editorial Statement */}
@@ -305,26 +258,13 @@ export const LoginView: React.FC<LoginViewProps> = ({
         </div>
         <div className="w-full max-w-md space-y-6">
           {/* Mobile Brand Mark */}
-          <div className="flex items-center gap-2.5 lg:hidden">
-            <span className="w-11 h-11 rounded-xl bg-[#2563EB] shadow-sm flex items-center justify-center shrink-0">
-              <svg
-                viewBox="0 0 32 32"
-                className="w-9 h-9 text-white"
-                aria-hidden="true"
-              >
-                <text
-                  x="16"
-                  y="22.5"
-                  textAnchor="middle"
-                  fill="currentColor"
-                  fontFamily="system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
-                  fontWeight="800"
-                  fontSize="19"
-                  letterSpacing="-0.5"
-                >
-                  CS
-                </text>
-              </svg>
+          <div className="flex items-center gap-3 lg:hidden">
+            <span className="h-12 flex items-center justify-center shrink-0 overflow-hidden">
+              <img
+                src="/assets/aistudio/Logo___.______74f9758e.png"
+                alt="សាកលវិទ្យាល័យភូមិន្ទភ្នំពេញ - អប់រំពេញមួយជីវិត"
+                className="h-20 w-auto max-w-none object-contain"
+              />
             </span>
             <span className="text-lg font-bold tracking-tight text-slate-900">
               កម្មវិធី គ្រប់គ្រងបុគ្គលិក

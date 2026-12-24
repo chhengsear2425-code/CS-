@@ -13,6 +13,8 @@ import {
   Check,
   X,
   FileBarChart2,
+  Send,
+  UploadCloud,
 } from 'lucide-react';
 import {
   ActivityItem,
@@ -37,7 +39,15 @@ interface DashboardViewProps {
   canViewReports: boolean;
   onNavigate: (tab: NavTab) => void;
   onQuickAction: (
-    action: 'checkin' | 'leave' | 'kpi' | 'staff' | 'reports' | 'create-account'
+    action:
+      | 'checkin'
+      | 'leave'
+      | 'kpi'
+      | 'work-report'
+      | 'upload-document'
+      | 'staff'
+      | 'reports'
+      | 'create-account'
   ) => void;
   onReviewLeave: (id: string, decision: 'បានអនុម័ត' | 'បដិសេធ') => void;
 }
@@ -375,6 +385,22 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               >
                 <Plus className="w-4 h-4 text-indigo-600 shrink-0" />
                 <span className="truncate">បន្ថែមគោលដៅ KPI</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onQuickAction('work-report')}
+                className="flex items-center gap-2.5 px-3.5 py-2.5 text-xs font-medium text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg transition-colors whitespace-nowrap"
+              >
+                <Send className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span className="truncate">ផ្ញើរបាយការណ៍ជូនថ្នាក់លើ</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onQuickAction('upload-document')}
+                className="flex items-center gap-2.5 px-3.5 py-2.5 text-xs font-medium text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg transition-colors whitespace-nowrap"
+              >
+                <UploadCloud className="w-4 h-4 text-[#2563EB] shrink-0" />
+                <span className="truncate">អាប់ឡូតឯកសារថ្មី</span>
               </button>
               {canViewStaff && (
                 <button

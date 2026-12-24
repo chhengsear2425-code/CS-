@@ -25,10 +25,68 @@ import {
   Check,
   ShieldCheck,
   Loader2,
+  FileText,
+  Eye,
+  UploadCloud,
 } from 'lucide-react';
-import { Department, StaffMember, StaffStatus } from '../types/hr';
+import { Department, StaffCvAttachment, StaffMember, StaffStatus } from '../types/hr';
 import { DEPARTMENTS } from '../data/mockData';
 import { processAvatarImageFile } from '../utils/avatar';
+import {
+  deleteUploadedFileBlob,
+  formatFileSize,
+  getFileExtensionBadge,
+  getUploadedFileBlob,
+  isImageFile,
+  isPdfFile,
+  MAX_DOCUMENT_FILE_SIZE_BYTES,
+  saveUploadedFileBlob,
+  triggerBlobDownload,
+} from '../utils/documentStorage';
+
+const STAFF_CV_STORAGE_KEY = 'hrc_staff_cv_map_v1';
+const ACCEPTED_CV_EXTENSIONS = '.pdf,.doc,.docx,.png,.jpg,.jpeg,.webp';
+
+const INITIAL_STAFF_CV_MAP: Record<string, StaffCvAttachment> = {
+  'st-001': {
+    fileId: 'cv-init-st-001',
+    fileName: 'Sok_Vibol_CV_2026.pdf',
+    fileType: 'application/pdf',
+    fileSize: 486200,
+    uploadedAt: '21/12/2026',
+    hasStoredFile: false,
+  },
+  'st-002': {
+    fileId: 'cv-init-st-002',
+    fileName: 'Chan_Thida_HR_Director_CV_2026.pdf',
+    fileType: 'application/pdf',
+    fileSize: 524800,
+    uploadedAt: '18/12/2026',
+    hasStoredFile: false,
+  },
+};
+
+function loadSavedStaffCvMap(): Record<string, StaffCvAttachment> {
+  try {
+    const raw = window.localStorage.getItem(STAFF_CV_STORAGE_KEY);
+    if (!raw) return INITIAL_STAFF_CV_MAP;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object') {
+      return parsed as Record<string, StaffCvAttachment>;
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  return INITIAL_STAFF_CV_MAP;
+}
+
+function saveStaffCvMap(map: Record<string, StaffCvAttachment>): void {
+  try {
+    window.localStorage.setItem(STAFF_CV_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 export interface StaffProfileUpdates {
   name: string;
@@ -48,6 +106,7 @@ interface StaffViewProps {
   staff: StaffMember[];
   currentUserId: string;
   isAdmin: boolean;
+  canManageStaffCv?: boolean;
   adminSessionToken: string | null;
   onAdminTokenExpired: () => void;
   onOpenAdminUnlock: () => void;
@@ -100,6 +159,7 @@ export const StaffView: React.FC<StaffViewProps> = ({
   staff,
   currentUserId,
   isAdmin,
+  canManageStaffCv = false,
   adminSessionToken,
   onAdminTokenExpired,
   onOpenAdminUnlock,
@@ -153,6 +213,8 @@ export const StaffView: React.FC<StaffViewProps> = ({
 
   // Add staff form
   const addFileInputRef = useRef<HTMLInputElement>(null);
+  const addCvFileInputRef = useRef<HTMLInputElement>(null);
+  const drawerCvFileInputRef = useRef<HTMLInputElement>(null);
   const [name, setName] = useState('');
   const [latinName, setLatinName] = useState('');
   const [role, setRole] = useState('');
@@ -163,11 +225,29 @@ export const StaffView: React.FC<StaffViewProps> = ({
   const [contractDate, setContractDate] = useState('២២ ធ្នូ ២០២៦');
   const [status, setStatus] = useState<StaffStatus>('កំពុងបម្រើការ');
   const [newAvatarUrl, setNewAvatarUrl] = useState<string | undefined>(undefined);
+  const [newCvFile, setNewCvFile] = useState<File | null>(null);
   const [addPhotoError, setAddPhotoError] = useState('');
+
+  // Staff CV storage & inline preview state
+  const [staffCvMap, setStaffCvMap] = useState<Record<string, StaffCvAttachment>>(() =>
+    loadSavedStaffCvMap()
+  );
+  const [drawerCvBusy, setDrawerCvBusy] = useState(false);
+  const [drawerCvError, setDrawerCvError] = useState('');
+  const [showCvPreview, setShowCvPreview] = useState(false);
+  const [cvPreviewUrl, setCvPreviewUrl] = useState<string | null>(null);
+  const [cvPreviewLoading, setCvPreviewLoading] = useState(false);
 
   const selectedStaff = selectedStaffId
     ? staff.find((s) => s.id === selectedStaffId) || null
     : null;
+
+  const getStaffCv = (member: StaffMember): StaffCvAttachment | null => {
+    const emailKey = member.email ? `email:${member.email.trim().toLowerCase()}` : '';
+    return staffCvMap[member.id] || (emailKey ? staffCvMap[emailKey] : undefined) || member.cv || null;
+  };
+
+  const selectedStaffCv = selectedStaff ? getStaffCv(selectedStaff) : null;
 
   useEffect(() => {
     if (openAddModalSignal > 0) {
@@ -191,7 +271,42 @@ export const StaffView: React.FC<StaffViewProps> = ({
   useEffect(() => {
     setDrawerQuickCred(null);
     setDrawerQuickCopied(false);
+    setDrawerCvError('');
+    setShowCvPreview(false);
   }, [selectedStaffId]);
+
+  useEffect(() => {
+    let active = true;
+    let createdUrl: string | null = null;
+
+    if (!showCvPreview || !selectedStaffCv || !selectedStaffCv.hasStoredFile) {
+      setCvPreviewUrl(null);
+      setCvPreviewLoading(false);
+      return;
+    }
+
+    setCvPreviewLoading(true);
+    void getUploadedFileBlob(selectedStaffCv.fileId)
+      .then((stored) => {
+        if (!active) return;
+        if (stored?.blob) {
+          createdUrl = URL.createObjectURL(stored.blob);
+          setCvPreviewUrl(createdUrl);
+        } else {
+          setCvPreviewUrl(null);
+        }
+      })
+      .finally(() => {
+        if (active) setCvPreviewLoading(false);
+      });
+
+    return () => {
+      active = false;
+      if (createdUrl) {
+        URL.revokeObjectURL(createdUrl);
+      }
+    };
+  }, [showCvPreview, selectedStaffCv?.fileId, selectedStaffCv?.hasStoredFile]);
 
   const startEditingProfile = (member: StaffMember) => {
     setEditName(member.name);
@@ -309,16 +424,138 @@ export const StaffView: React.FC<StaffViewProps> = ({
     }
   };
 
-  const handleAddSubmit = (e: React.FormEvent) => {
+  const handleDrawerCvSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !selectedStaff) return;
+
+    setDrawerCvError('');
+    if (file.size > MAX_DOCUMENT_FILE_SIZE_BYTES) {
+      setDrawerCvError('ទំហំឯកសារ CV ធំពេក (អតិបរមា 10MB)។');
+      return;
+    }
+
+    setDrawerCvBusy(true);
+    try {
+      const fileId = `cv-${selectedStaff.id}-${Date.now()}`;
+      await saveUploadedFileBlob(fileId, file);
+      const todayLabel = new Date().toLocaleDateString('en-GB');
+      const nextAttachment: StaffCvAttachment = {
+        fileId,
+        fileName: file.name,
+        fileType: file.type || 'application/octet-stream',
+        fileSize: file.size,
+        uploadedAt: todayLabel,
+        hasStoredFile: true,
+      };
+      setStaffCvMap((prev) => {
+        const next = { ...prev, [selectedStaff.id]: nextAttachment };
+        saveStaffCvMap(next);
+        return next;
+      });
+      setShowCvPreview(isPdfFile(nextAttachment.fileType, nextAttachment.fileName) || isImageFile(nextAttachment.fileType, nextAttachment.fileName));
+      onNotify?.(`បានអាប់ឡូតឯកសារ CV របស់ ${selectedStaff.name} ដោយជោគជ័យ។`);
+    } catch {
+      setDrawerCvError('មិនអាចរក្សាទុកឯកសារ CV បានទេ។ សូមព្យាយាមម្តងទៀត។');
+    } finally {
+      setDrawerCvBusy(false);
+    }
+  };
+
+  const handleDrawerCvDownload = async (member: StaffMember, cv: StaffCvAttachment) => {
+    if (cv.hasStoredFile) {
+      const stored = await getUploadedFileBlob(cv.fileId);
+      if (stored?.blob) {
+        triggerBlobDownload(stored.blob, cv.fileName);
+        onNotify?.(`កំពុងទាញយក CV «${cv.fileName}»`);
+        return;
+      }
+    }
+
+    const summary = [
+      `ប្រវត្តិរូបសង្ខេប (CV) — ${member.name}`,
+      `លេខកូដបុគ្គលិក៖ ${member.employeeCode}`,
+      `មុខតំណែង៖ ${member.role}`,
+      `ផ្នែក៖ ${member.department}`,
+      `អ៊ីមែល៖ ${member.email}`,
+      `លេខទូរស័ព្ទ៖ ${member.phone}`,
+      `ថ្ងៃចូលបម្រើការ៖ ${member.contractDate}`,
+      `ឈ្មោះឯកសារ CV៖ ${cv.fileName}`,
+      `កាលបរិច្ឆេទអាប់ឡូត៖ ${cv.uploadedAt}`,
+    ].join('\n');
+    const blob = new Blob([summary], { type: 'text/plain;charset=utf-8' });
+    triggerBlobDownload(blob, `${member.employeeCode}_CV_summary.txt`);
+    onNotify?.('បានទាញយកព័ត៌មានសង្ខេប CV គំរូរួចរាល់។');
+  };
+
+  const handleDrawerCvRemove = async (member: StaffMember, cv: StaffCvAttachment) => {
+    setDrawerCvError('');
+    setDrawerCvBusy(true);
+    try {
+      if (cv.hasStoredFile) {
+        await deleteUploadedFileBlob(cv.fileId);
+      }
+      setStaffCvMap((prev) => {
+        const next = { ...prev };
+        delete next[member.id];
+        if (member.email) {
+          delete next[`email:${member.email.trim().toLowerCase()}`];
+        }
+        saveStaffCvMap(next);
+        return next;
+      });
+      setShowCvPreview(false);
+      onNotify?.(`បានលុបឯកសារ CV របស់ ${member.name} រួចរាល់។`);
+    } catch {
+      setDrawerCvError('មិនអាចលុបឯកសារ CV បានទេ។');
+    } finally {
+      setDrawerCvBusy(false);
+    }
+  };
+
+  const handleAddCvSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (file.size > MAX_DOCUMENT_FILE_SIZE_BYTES) {
+      setAddPhotoError('ទំហំឯកសារ CV ធំពេក (អតិបរមា 10MB)។');
+      return;
+    }
+    setAddPhotoError('');
+    setNewCvFile(file);
+  };
+
+  const handleAddSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || !role.trim() || !email.trim()) return;
+    const cleanEmail = email.trim();
+    let attachedCv: StaffCvAttachment | undefined;
+    if (newCvFile) {
+      const fileId = `cv-new-${Date.now()}`;
+      await saveUploadedFileBlob(fileId, newCvFile);
+      attachedCv = {
+        fileId,
+        fileName: newCvFile.name,
+        fileType: newCvFile.type || 'application/octet-stream',
+        fileSize: newCvFile.size,
+        uploadedAt: new Date().toLocaleDateString('en-GB'),
+        hasStoredFile: true,
+      };
+      const emailKey = `email:${cleanEmail.toLowerCase()}`;
+      setStaffCvMap((prev) => {
+        const next = { ...prev, [emailKey]: attachedCv! };
+        saveStaffCvMap(next);
+        return next;
+      });
+    }
+
     onAddStaff({
       name: name.trim(),
       latinName: latinName.trim() || name.trim(),
       avatarUrl: newAvatarUrl,
       role: role.trim(),
       department,
-      email: email.trim(),
+      email: cleanEmail,
       phone: phone.trim() || '012 000 000',
       status,
       contractDate: contractDate.trim() || '២២ ធ្នូ ២០២៦',
@@ -326,6 +563,7 @@ export const StaffView: React.FC<StaffViewProps> = ({
       location: 'ការិយាល័យកណ្តាល ភ្នំពេញ',
       kpiScore: 85,
       completedCourses: ['ការប្រើប្រាស់ប្រព័ន្ធឌីជីថលសម្រាប់ HR'],
+      cv: attachedCv,
     });
     setName('');
     setLatinName('');
@@ -333,6 +571,7 @@ export const StaffView: React.FC<StaffViewProps> = ({
     setEmail('');
     setPhone('');
     setNewAvatarUrl(undefined);
+    setNewCvFile(null);
     setAddPhotoError('');
     setIsAddOpen(false);
   };
@@ -597,13 +836,13 @@ export const StaffView: React.FC<StaffViewProps> = ({
           src={member.avatarUrl}
           alt={member.name}
           referrerPolicy="no-referrer"
-          className={`${dims} rounded-xl object-cover border border-slate-200 shrink-0`}
+          className={`${dims} rounded-full object-cover ring-2 ring-indigo-500/75 shrink-0`}
         />
       );
     }
     return (
       <div
-        className={`${dims} rounded-xl border font-semibold flex items-center justify-center shrink-0 ${member.avatarTone}`}
+        className={`${dims} rounded-full border-2 font-semibold flex items-center justify-center shrink-0 ${member.avatarTone}`}
       >
         {member.initials}
       </div>
@@ -777,6 +1016,15 @@ export const StaffView: React.FC<StaffViewProps> = ({
                     <span>{member.phone}</span>
                   </span>
                   <div className="flex items-center gap-2">
+                    {getStaffCv(member) && (
+                      <span
+                        title={`មានឯកសារ CV៖ ${getStaffCv(member)?.fileName}`}
+                        className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-mono font-bold text-[#032561] bg-blue-50 border border-blue-200/80 rounded"
+                      >
+                        <FileText className="w-2.5 h-2.5" />
+                        <span>CV</span>
+                      </span>
+                    )}
                     <span className="text-xs font-mono tabular-nums font-semibold text-slate-700">
                       KPI {member.kpiScore}%
                     </span>
@@ -1424,6 +1672,179 @@ export const StaffView: React.FC<StaffViewProps> = ({
                 </dl>
               </div>
 
+              {/* Employee CV / Resume Section */}
+              <div className="border-t border-slate-100 pt-5 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <FileText className="w-4 h-4 text-[#032561]" />
+                    <h4 className="text-xs font-semibold text-slate-700">
+                      ប្រវត្តិរូបសង្ខេប (CV / Resume)
+                    </h4>
+                  </div>
+
+                  {(isAdmin || canManageStaffCv || selectedStaff.id === currentUserId) && (
+                    <>
+                      <input
+                        ref={drawerCvFileInputRef}
+                        type="file"
+                        accept={ACCEPTED_CV_EXTENSIONS}
+                        onChange={(e) => void handleDrawerCvSelect(e)}
+                        className="hidden"
+                      />
+                      <button
+                        type="button"
+                        disabled={drawerCvBusy}
+                        onClick={() => drawerCvFileInputRef.current?.click()}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-[#032561] bg-blue-50 hover:bg-blue-100 disabled:opacity-60 border border-blue-200/80 rounded-lg transition-colors whitespace-nowrap"
+                      >
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>
+                          {drawerCvBusy
+                            ? 'កំពុងរក្សាទុក...'
+                            : selectedStaffCv
+                              ? 'ប្តូរឯកសារ CV'
+                              : 'អាប់ឡូត CV'}
+                        </span>
+                      </button>
+                    </>
+                  )}
+                </div>
+
+                {drawerCvError && (
+                  <div
+                    role="alert"
+                    className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700 flex items-center gap-2"
+                  >
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>{drawerCvError}</span>
+                  </div>
+                )}
+
+                {selectedStaffCv ? (
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        <div className="w-10 h-10 rounded-lg bg-white border border-slate-200 flex items-center justify-center shrink-0">
+                          <FileText className="w-5 h-5 text-[#032561]" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-slate-900 truncate">
+                            {selectedStaffCv.fileName}
+                          </p>
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-500 mt-0.5">
+                            <span
+                              className={`px-1.5 py-0.5 text-[10px] font-mono font-bold border rounded ${
+                                getFileExtensionBadge(
+                                  selectedStaffCv.fileName,
+                                  selectedStaffCv.fileType
+                                ).toneClass
+                              }`}
+                            >
+                              {
+                                getFileExtensionBadge(
+                                  selectedStaffCv.fileName,
+                                  selectedStaffCv.fileType
+                                ).label
+                              }
+                            </span>
+                            <span className="font-mono">
+                              {formatFileSize(selectedStaffCv.fileSize)}
+                            </span>
+                            <span>· អាប់ឡូត {selectedStaffCv.uploadedAt}</span>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {(isPdfFile(selectedStaffCv.fileType, selectedStaffCv.fileName) ||
+                        isImageFile(selectedStaffCv.fileType, selectedStaffCv.fileName)) && (
+                        <button
+                          type="button"
+                          onClick={() => setShowCvPreview((prev) => !prev)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#032561] hover:bg-[#043282] rounded-lg transition-colors whitespace-nowrap"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>{showCvPreview ? 'បិទការមើល CV' : 'មើល CV ផ្ទាល់'}</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleDrawerCvDownload(selectedStaff, selectedStaffCv)
+                        }
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-100 border border-slate-200 rounded-lg transition-colors whitespace-nowrap"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>ទាញយក CV</span>
+                      </button>
+                      {(isAdmin || canManageStaffCv || selectedStaff.id === currentUserId) && (
+                        <button
+                          type="button"
+                          disabled={drawerCvBusy}
+                          onClick={() =>
+                            void handleDrawerCvRemove(selectedStaff, selectedStaffCv)
+                          }
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200/80 rounded-lg transition-colors whitespace-nowrap"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>លុប CV</span>
+                        </button>
+                      )}
+                    </div>
+
+                    {showCvPreview && (
+                      <div className="pt-2 border-t border-slate-200">
+                        {cvPreviewLoading ? (
+                          <div className="p-6 text-center text-xs text-slate-500 rounded-lg bg-white border border-slate-200">
+                            កំពុងផ្ទុកឯកសារ CV...
+                          </div>
+                        ) : cvPreviewUrl &&
+                          isImageFile(selectedStaffCv.fileType, selectedStaffCv.fileName) ? (
+                          <div className="rounded-lg border border-slate-200 bg-white p-2 text-center">
+                            <img
+                              src={cvPreviewUrl}
+                              alt={selectedStaffCv.fileName}
+                              className="max-h-72 mx-auto rounded object-contain"
+                            />
+                          </div>
+                        ) : cvPreviewUrl &&
+                          isPdfFile(selectedStaffCv.fileType, selectedStaffCv.fileName) ? (
+                          <iframe
+                            src={cvPreviewUrl}
+                            title={selectedStaffCv.fileName}
+                            className="w-full h-80 rounded-lg border border-slate-200 bg-white"
+                          />
+                        ) : (
+                          <p className="p-4 text-xs text-slate-500 rounded-lg bg-white border border-slate-200 leading-relaxed">
+                            នេះជាឯកសារ CV គំរូក្នុងប្រព័ន្ធ។ សូមចុច «ប្តូរឯកសារ CV» ដើម្បីអាប់ឡូតឯកសារ PDF ឬរូបភាព CV ពិត ហើយមើលផ្ទាល់នៅទីនេះបានភ្លាមៗ។
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                ) : isAdmin || canManageStaffCv || selectedStaff.id === currentUserId ? (
+                  <button
+                    type="button"
+                    disabled={drawerCvBusy}
+                    onClick={() => drawerCvFileInputRef.current?.click()}
+                    className="w-full p-4 rounded-xl border-2 border-dashed border-slate-200 hover:border-[#2563EB] bg-slate-50/70 hover:bg-blue-50/30 transition-colors flex flex-col items-center justify-center gap-1.5 text-center"
+                  >
+                    <UploadCloud className="w-6 h-6 text-[#2563EB]" />
+                    <span className="text-xs font-semibold text-slate-800">
+                      ចុចដើម្បីអាប់ឡូតឯកសារ CV បុគ្គលិក
+                    </span>
+                    <span className="text-[11px] text-slate-500">
+                      គាំទ្រ PDF, Word (.doc/.docx), PNG, JPG (អតិបរមា 10MB)
+                    </span>
+                  </button>
+                ) : (
+                  <p className="text-xs text-slate-500 bg-slate-50 border border-slate-100 rounded-xl px-3.5 py-3">
+                    មិនទាន់មានឯកសារ CV ភ្ជាប់ក្នុងប្រវត្តិរូបនេះនៅឡើយទេ។
+                  </p>
+                )}
+              </div>
+
               {/* KPI Score Summary */}
               <div className="border-t border-slate-100 pt-5 space-y-2.5">
                 <div className="flex items-center justify-between">
@@ -1511,10 +1932,10 @@ export const StaffView: React.FC<StaffViewProps> = ({
                   <img
                     src={newAvatarUrl}
                     alt="រូប Profile ថ្មី"
-                    className="w-14 h-14 rounded-xl object-cover border border-slate-200 shrink-0"
+                    className="w-14 h-14 rounded-full object-cover ring-2 ring-indigo-500/75 shrink-0"
                   />
                 ) : (
-                  <div className="w-14 h-14 rounded-xl bg-white border border-dashed border-slate-300 text-slate-400 flex items-center justify-center shrink-0">
+                  <div className="w-14 h-14 rounded-full bg-white border border-dashed border-slate-300 text-slate-400 flex items-center justify-center shrink-0">
                     <Camera className="w-5 h-5" />
                   </div>
                 )}
@@ -1678,6 +2099,49 @@ export const StaffView: React.FC<StaffViewProps> = ({
                     <option value="សាកល្បងការងារ">សាកល្បងការងារ</option>
                   </select>
                 </div>
+              </div>
+
+              {/* Optional CV Upload in Add New Staff Form */}
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-semibold text-slate-800 flex items-center gap-1.5">
+                    <FileText className="w-3.5 h-3.5 text-[#032561]" />
+                    <span>ឯកសារប្រវត្តិរូបសង្ខេប CV (ជម្រើស)</span>
+                  </label>
+                  <input
+                    ref={addCvFileInputRef}
+                    type="file"
+                    accept={ACCEPTED_CV_EXTENSIONS}
+                    onChange={handleAddCvSelect}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => addCvFileInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-[#2563EB] bg-white hover:bg-blue-50 border border-blue-200 rounded-lg transition-colors whitespace-nowrap"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>{newCvFile ? 'ប្តូរ CV' : 'ជ្រើសរើស CV'}</span>
+                  </button>
+                </div>
+                {newCvFile ? (
+                  <div className="flex items-center justify-between gap-2 bg-white border border-blue-200/80 rounded-lg px-3 py-2 text-xs">
+                    <span className="font-medium text-slate-800 truncate">
+                      {newCvFile.name} ({formatFileSize(newCvFile.size)})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setNewCvFile(null)}
+                      className="text-rose-600 hover:text-rose-700 font-medium shrink-0"
+                    >
+                      ដកចេញ
+                    </button>
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-slate-500">
+                    គាំទ្រឯកសារ PDF, Word (.doc/.docx), PNG, JPG អតិបរមា 10MB
+                  </p>
+                )}
               </div>
 
               <div className="pt-2 flex items-center justify-end gap-2.5">

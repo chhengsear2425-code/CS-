@@ -4,9 +4,9 @@ const MAX_DATA_URL_LENGTH = 115_000; // Fits safely under 120 KB Firestore & API
 const TARGET_SIZE_PX = 240;
 
 export function isSafeAvatarUrl(url: string | undefined | null): boolean {
-  if (!url) return false;
+  if (!url || url.length > 120_000) return false;
   return (
-    /^https:\/\/.+/.test(url) ||
+    /^https:\/\/[^\s"'<>]{1,2040}$/.test(url) ||
     /^\/src\/assets\/images\/[a-zA-Z0-9._-]+$/.test(url) ||
     /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(url)
   );

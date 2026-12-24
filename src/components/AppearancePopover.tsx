@@ -8,14 +8,38 @@ import {
   Minus,
   Plus,
   Baseline,
+  Sun,
+  Moon,
+  Search,
 } from 'lucide-react';
 
 export type AppFontId =
   | 'kantumruy'
-  | 'battambang'
   | 'noto'
+  | 'nokora'
+  | 'kdam-thmor'
+  | 'koh-santepheap'
+  | 'chenla'
+  | 'battambang'
+  | 'hanuman'
+  | 'noto-serif'
   | 'siemreap'
-  | 'suwannaphum';
+  | 'suwannaphum'
+  | 'content'
+  | 'odor-mean-chey'
+  | 'preahvihear'
+  | 'metal'
+  | 'moul'
+  | 'moulpali'
+  | 'koulen'
+  | 'bayon'
+  | 'angkor'
+  | 'dangrek'
+  | 'bokor'
+  | 'taprom'
+  | 'freehand';
+
+export type FontCategoryId = 'all' | 'modern' | 'formal' | 'display';
 
 export type AppSurfaceId =
   | 'slate'
@@ -41,6 +65,7 @@ export interface FontOption {
   id: AppFontId;
   label: string;
   sample: string;
+  category: Exclude<FontCategoryId, 'all'>;
   cssFamily: string;
 }
 
@@ -134,36 +159,186 @@ export const TEXT_COLOR_OPTIONS: TextColorOption[] = [
   },
 ];
 
+export const FONT_CATEGORY_TABS: { id: FontCategoryId; label: string }[] = [
+  { id: 'all', label: 'ទាំងអស់' },
+  { id: 'modern', label: 'ទំនើប' },
+  { id: 'formal', label: 'ផ្លូវការ' },
+  { id: 'display', label: 'ក្បាច់/មូល' },
+];
+
 export const FONT_OPTIONS: FontOption[] = [
+  // ទំនើប (Modern UI)
   {
     id: 'kantumruy',
     label: 'Kantumruy Pro',
     sample: 'អក្សរខ្មែរទំនើប (លំនាំដើម)',
+    category: 'modern',
     cssFamily: '"Kantumruy Pro", ui-sans-serif, system-ui, -apple-system, sans-serif',
-  },
-  {
-    id: 'battambang',
-    label: 'Battambang',
-    sample: 'អក្សរបាត់ដំបង ផ្លូវការ',
-    cssFamily: '"Battambang", "Kantumruy Pro", ui-sans-serif, system-ui, sans-serif',
   },
   {
     id: 'noto',
     label: 'Noto Sans Khmer',
-    sample: 'អក្សរស្តង់ដារ ងាយអាន',
+    sample: 'អក្សរស្តង់ដារ ងាយអានច្បាស់',
+    category: 'modern',
     cssFamily: '"Noto Sans Khmer", "Kantumruy Pro", ui-sans-serif, system-ui, sans-serif',
+  },
+  {
+    id: 'nokora',
+    label: 'Nokora',
+    sample: 'អក្សរនគរា ស្អាតទាន់សម័យ',
+    category: 'modern',
+    cssFamily: '"Nokora", "Kantumruy Pro", ui-sans-serif, system-ui, sans-serif',
+  },
+  {
+    id: 'kdam-thmor',
+    label: 'Kdam Thmor Pro',
+    sample: 'អក្សរក្តាមថ្ម ទ្រង់ទ្រាយទំនើប',
+    category: 'modern',
+    cssFamily: '"Kdam Thmor Pro", "Kantumruy Pro", ui-sans-serif, system-ui, sans-serif',
+  },
+  {
+    id: 'koh-santepheap',
+    label: 'Koh Santepheap',
+    sample: 'អក្សរកោះសន្តិភាព ដិតច្បាស់',
+    category: 'modern',
+    cssFamily: '"Koh Santepheap", "Kantumruy Pro", ui-sans-serif, system-ui, sans-serif',
+  },
+  {
+    id: 'chenla',
+    label: 'Chenla',
+    sample: 'អក្សរចេនឡា ស្រឡះងាយអាន',
+    category: 'modern',
+    cssFamily: '"Chenla", "Kantumruy Pro", ui-sans-serif, system-ui, sans-serif',
+  },
+
+  // ផ្លូវការ (Formal & Classic Reading)
+  {
+    id: 'battambang',
+    label: 'Battambang',
+    sample: 'អក្សរបាត់ដំបង ផ្លូវការ',
+    category: 'formal',
+    cssFamily: '"Battambang", "Kantumruy Pro", ui-sans-serif, system-ui, sans-serif',
+  },
+  {
+    id: 'hanuman',
+    label: 'Hanuman',
+    sample: 'អក្សរហនុមាន ឯកសារការិយាល័យ',
+    category: 'formal',
+    cssFamily: '"Hanuman", "Kantumruy Pro", ui-sans-serif, system-ui, sans-serif',
+  },
+  {
+    id: 'noto-serif',
+    label: 'Noto Serif Khmer',
+    sample: 'អក្សរណូតូសេរីហ្វ ប្រណីតផ្លូវការ',
+    category: 'formal',
+    cssFamily: '"Noto Serif Khmer", "Kantumruy Pro", ui-serif, Georgia, serif',
   },
   {
     id: 'siemreap',
     label: 'Siemreap',
-    sample: 'អក្សរសៀមរាប ទន់ភ្លន់',
+    sample: 'អក្សរសៀមរាប ទន់ភ្លន់ស្រទន់',
+    category: 'formal',
     cssFamily: '"Siemreap", "Kantumruy Pro", ui-sans-serif, system-ui, sans-serif',
   },
   {
     id: 'suwannaphum',
     label: 'Suwannaphum',
     sample: 'អក្សរសុវណ្ណភូមិ ប្រពៃណី',
+    category: 'formal',
     cssFamily: '"Suwannaphum", "Kantumruy Pro", ui-sans-serif, system-ui, sans-serif',
+  },
+  {
+    id: 'content',
+    label: 'Content',
+    sample: 'អក្សរខុនថិន អត្ថបទផ្លូវការ',
+    category: 'formal',
+    cssFamily: '"Content", "Kantumruy Pro", ui-sans-serif, system-ui, sans-serif',
+  },
+  {
+    id: 'odor-mean-chey',
+    label: 'Odor Mean Chey',
+    sample: 'អក្សរឧត្តរមានជ័យ បុរាណថ្លៃថ្នូរ',
+    category: 'formal',
+    cssFamily: '"Odor Mean Chey", "Kantumruy Pro", ui-serif, Georgia, serif',
+  },
+  {
+    id: 'preahvihear',
+    label: 'Preahvihear',
+    sample: 'អក្សរព្រះវិហារ ស្រស់ស្អាត',
+    category: 'formal',
+    cssFamily: '"Preahvihear", "Kantumruy Pro", ui-sans-serif, system-ui, sans-serif',
+  },
+  {
+    id: 'metal',
+    label: 'Metal',
+    sample: 'អក្សរមេតាល់ រាងស្ដើងទន់ភ្លន់',
+    category: 'formal',
+    cssFamily: '"Metal", "Kantumruy Pro", ui-sans-serif, system-ui, sans-serif',
+  },
+
+  // ក្បាច់ / អក្សរមូល (Display & Muol)
+  {
+    id: 'moul',
+    label: 'Moul',
+    sample: 'អក្សរមូល ប្រពៃណីជាតិ',
+    category: 'display',
+    cssFamily: '"Moul", "Kantumruy Pro", ui-serif, serif',
+  },
+  {
+    id: 'moulpali',
+    label: 'Moulpali',
+    sample: 'អក្សរមូលបាលី ក្បាច់ប្រណីត',
+    category: 'display',
+    cssFamily: '"Moulpali", "Kantumruy Pro", ui-serif, serif',
+  },
+  {
+    id: 'koulen',
+    label: 'Koulen',
+    sample: 'អក្សរគូលែន ចំណងជើងរឹងមាំ',
+    category: 'display',
+    cssFamily: '"Koulen", "Kantumruy Pro", ui-sans-serif, sans-serif',
+  },
+  {
+    id: 'bayon',
+    label: 'Bayon',
+    sample: 'អក្សរបាយ័ន ដិតលេចធ្លោ',
+    category: 'display',
+    cssFamily: '"Bayon", "Kantumruy Pro", ui-sans-serif, sans-serif',
+  },
+  {
+    id: 'angkor',
+    label: 'Angkor',
+    sample: 'អក្សរអង្គរ ក្បាច់រឹងមាំ',
+    category: 'display',
+    cssFamily: '"Angkor", "Kantumruy Pro", ui-serif, serif',
+  },
+  {
+    id: 'dangrek',
+    label: 'Dangrek',
+    sample: 'អក្សរដងរែក មូលរួសរាយ',
+    category: 'display',
+    cssFamily: '"Dangrek", "Kantumruy Pro", ui-sans-serif, sans-serif',
+  },
+  {
+    id: 'bokor',
+    label: 'Bokor',
+    sample: 'អក្សរបូកគោ សិល្បៈបុរាណ',
+    category: 'display',
+    cssFamily: '"Bokor", "Kantumruy Pro", ui-serif, serif',
+  },
+  {
+    id: 'taprom',
+    label: 'Taprom',
+    sample: 'អក្សរតាព្រហ្ម ក្បាច់បុរាណ',
+    category: 'display',
+    cssFamily: '"Taprom", "Kantumruy Pro", ui-serif, serif',
+  },
+  {
+    id: 'freehand',
+    label: 'Freehand',
+    sample: 'អក្សរសរសេរដៃ ស្រទន់',
+    category: 'display',
+    cssFamily: '"Freehand", "Kantumruy Pro", cursive',
   },
 ];
 
@@ -357,7 +532,18 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
   compact = false,
 }) => {
   const [open, setOpen] = useState(false);
+  const [fontCategory, setFontCategory] = useState<FontCategoryId>('all');
+  const [fontSearch, setFontSearch] = useState('');
+  const [lastLightSurface, setLastLightSurface] = useState<Exclude<AppSurfaceId, 'dark'>>(
+    surfaceId !== 'dark' ? surfaceId : 'slate'
+  );
   const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (surfaceId !== 'dark') {
+      setLastLightSurface(surfaceId);
+    }
+  }, [surfaceId]);
 
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
@@ -376,6 +562,9 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
     };
   }, []);
 
+  const isDarkMode = surfaceId === 'dark';
+  const currentFontOption =
+    FONT_OPTIONS.find((f) => f.id === fontId) || FONT_OPTIONS[0];
   const isDefault =
     fontId === 'kantumruy' &&
     surfaceId === 'slate' &&
@@ -386,6 +575,24 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
     FONT_SIZE_OPTIONS.findIndex((s) => s.id === fontSizeId)
   );
   const currentSizeOption = FONT_SIZE_OPTIONS[currentSizeIndex] || FONT_SIZE_OPTIONS[1];
+  const filteredFonts = FONT_OPTIONS.filter((option) => {
+    const matchesCategory = fontCategory === 'all' || option.category === fontCategory;
+    if (!matchesCategory) return false;
+    const query = fontSearch.trim().toLowerCase();
+    if (!query) return true;
+    return (
+      option.label.toLowerCase().includes(query) ||
+      option.sample.toLowerCase().includes(query)
+    );
+  });
+
+  const handleToggleDarkLight = () => {
+    if (isDarkMode) {
+      onChangeSurface(lastLightSurface || 'slate');
+    } else {
+      onChangeSurface('dark');
+    }
+  };
 
   const handleStepFontSize = (delta: -1 | 1) => {
     const nextIdx = Math.min(
@@ -396,28 +603,56 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
   };
 
   return (
-    <div className="relative" ref={containerRef}>
+    <div className="relative flex items-center gap-1.5" ref={containerRef}>
+      {/* Direct 1-Click Light / Dark Mode Toggle */}
+      <button
+        type="button"
+        onClick={handleToggleDarkLight}
+        aria-label={isDarkMode ? 'ប្តូរទៅរបៀបភ្លឺ' : 'ប្តូរទៅរបៀបងងឹត'}
+        title={isDarkMode ? 'ប្តូរទៅរបៀបភ្លឺ (Light Mode)' : 'ប្តូរទៅរបៀបងងឹត (Dark Mode)'}
+        className={`inline-flex items-center gap-1.5 rounded-lg border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] ${
+          compact
+            ? 'px-2.5 py-2 text-xs font-medium bg-white border-slate-200 text-slate-700 hover:bg-slate-50 shadow-xs'
+            : 'px-2.5 py-1.5 text-xs font-medium bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+        }`}
+      >
+        {isDarkMode ? (
+          <>
+            <Sun className="w-4 h-4 text-amber-500 shrink-0" />
+            <span className="hidden sm:inline whitespace-nowrap">ភ្លឺ</span>
+          </>
+        ) : (
+          <>
+            <Moon className="w-4 h-4 text-indigo-600 shrink-0" />
+            <span className="hidden sm:inline whitespace-nowrap">ងងឹត</span>
+          </>
+        )}
+      </button>
+
+      {/* Font & Appearance Customizer Trigger */}
       <button
         type="button"
         onClick={() => setOpen((prev) => !prev)}
-        aria-label="ដូរពុម្ពអក្សរ ទំហំ ពណ៌អក្សរ និងពណ៌ផ្ទៃ"
+        aria-label="ដូរពុម្ពអក្សរ (Font) ទំហំ ពណ៌អក្សរ និងរបៀបងងឹត/ភ្លឺ"
         aria-expanded={open}
-        title="ដូរពុម្ពអក្សរ ទំហំ ពណ៌អក្សរ និងពណ៌ផ្ទៃ"
-        className={`inline-flex items-center gap-1.5 rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] ${
+        title={`ដូរពុម្ពអក្សរ (${currentFontOption.label}) និងរូបរាង`}
+        className={`inline-flex items-center gap-1.5 rounded-lg border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] ${
           compact
-            ? 'px-3 py-2 text-xs font-medium bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 shadow-xs'
-            : 'p-2 text-white/90 hover:text-white hover:bg-white/15'
+            ? 'px-3 py-2 text-xs font-medium bg-white border-slate-200 text-slate-700 hover:bg-slate-50 shadow-xs'
+            : 'px-2.5 py-1.5 text-xs font-medium bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100 hover:text-slate-900'
         }`}
       >
-        <Palette className="w-4.5 h-4.5 shrink-0" />
-        {compact && <span className="whitespace-nowrap">រូបរាង &amp; អក្សរ</span>}
+        <Type className="w-4 h-4 text-[#2563EB] shrink-0" />
+        <span className={compact ? 'whitespace-nowrap' : 'hidden sm:inline whitespace-nowrap'}>
+          ពុម្ពអក្សរ
+        </span>
       </button>
 
       {open && (
-        <div className="absolute right-0 mt-2 w-80 bg-white border border-slate-200 rounded-2xl shadow-xl z-50 overflow-hidden">
+        <div className="absolute right-0 top-full mt-2 w-80 bg-white border border-slate-200 rounded-2xl shadow-xl z-50 overflow-hidden">
           <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between gap-2">
             <span className="text-sm font-bold text-slate-900">
-              កំណត់រូបរាងកម្មវិធី
+              ពុម្ពអក្សរ និងរបៀបបង្ហាញ
             </span>
             {!isDefault && (
               <button
@@ -437,8 +672,132 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
           </div>
 
           <div className="p-4 space-y-5 max-h-[75vh] overflow-y-auto">
+            {/* Light / Dark Mode Switch */}
+            <div className="space-y-2">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-600">
+                {isDarkMode ? (
+                  <Moon className="w-3.5 h-3.5 text-[#2563EB]" />
+                ) : (
+                  <Sun className="w-3.5 h-3.5 text-amber-500" />
+                )}
+                <span>របៀបបង្ហាញ (ភ្លឺ / ងងឹត)</span>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => onChangeSurface(lastLightSurface || 'slate')}
+                  className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl border text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] ${
+                    !isDarkMode
+                      ? 'border-[#2563EB] bg-blue-50/60 text-[#2563EB]'
+                      : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+                  }`}
+                >
+                  <Sun className="w-4 h-4 text-amber-500 shrink-0" />
+                  <span>របៀបភ្លឺ (Light)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeSurface('dark')}
+                  className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl border text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] ${
+                    isDarkMode
+                      ? 'border-[#2563EB] bg-blue-50/60 text-[#2563EB]'
+                      : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+                  }`}
+                >
+                  <Moon className="w-4 h-4 text-indigo-600 shrink-0" />
+                  <span>របៀបងងឹត (Dark)</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Khmer Font Family Section */}
+            <div className="space-y-2.5 pt-4 border-t border-slate-100">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-600">
+                  <Type className="w-3.5 h-3.5 text-[#2563EB]" />
+                  <span>ជ្រើសរើសពុម្ពអក្សរ (Font)</span>
+                </div>
+                <span className="text-[11px] font-medium text-slate-500">
+                  {FONT_OPTIONS.length} ពុម្ព
+                </span>
+              </div>
+
+              {/* Font Search */}
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={fontSearch}
+                  onChange={(e) => setFontSearch(e.target.value)}
+                  placeholder="ស្វែងរកពុម្ពអក្សរ (ឧ. Moul, Hanuman...)"
+                  className="w-full pl-8 pr-2.5 py-1.5 text-xs rounded-lg border border-slate-200 bg-slate-50/70 text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#2563EB]/30 focus:border-[#2563EB]"
+                />
+              </div>
+
+              {/* Category Filter Tabs */}
+              <div className="grid grid-cols-4 gap-1">
+                {FONT_CATEGORY_TABS.map((tab) => {
+                  const active = fontCategory === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setFontCategory(tab.id)}
+                      className={`py-1 px-1 rounded-lg border text-[11px] font-medium transition-colors truncate ${
+                        active
+                          ? 'border-[#2563EB] bg-blue-50/60 text-[#2563EB]'
+                          : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Scrollable Font List */}
+              <div className="space-y-1.5 max-h-60 overflow-y-auto pr-1">
+                {filteredFonts.length === 0 ? (
+                  <p className="text-xs text-slate-500 text-center py-4">
+                    មិនមានពុម្ពអក្សរដែលត្រូវនឹងការស្វែងរកទេ
+                  </p>
+                ) : (
+                  filteredFonts.map((option) => {
+                    const active = fontId === option.id;
+                    return (
+                      <button
+                        key={option.id}
+                        type="button"
+                        onClick={() => onChangeFont(option.id)}
+                        className={`w-full px-3 py-2 rounded-xl border text-left flex items-center justify-between gap-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] ${
+                          active
+                            ? 'border-[#2563EB] bg-blue-50/50 text-slate-900'
+                            : 'border-slate-200 hover:border-slate-300 bg-white text-slate-800'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <p
+                            className="text-xs font-semibold truncate"
+                            style={{ fontFamily: option.cssFamily }}
+                          >
+                            {option.sample}
+                          </p>
+                          <p className="text-[11px] font-mono text-slate-400 mt-0.5">
+                            {option.label}
+                          </p>
+                        </div>
+                        {active && (
+                          <Check className="w-4 h-4 text-[#2563EB] shrink-0" />
+                        )}
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+
             {/* Text Color Section */}
-            <div className="space-y-2.5">
+            <div className="space-y-2.5 pt-4 border-t border-slate-100">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-600">
                   <Baseline className="w-4 h-4 text-[#2563EB]" />
@@ -635,46 +994,6 @@ export const AppearancePopover: React.FC<AppearancePopoverProps> = ({
                       <p className="mt-1.5 text-[11px] font-medium text-slate-700 text-center truncate">
                         {option.label}
                       </p>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Khmer Font Family Section */}
-            <div className="space-y-2.5 pt-4 border-t border-slate-100">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-600">
-                <Type className="w-3.5 h-3.5 text-[#2563EB]" />
-                <span>ជ្រើសរើសពុម្ពអក្សរ (Font)</span>
-              </div>
-              <div className="space-y-1.5">
-                {FONT_OPTIONS.map((option) => {
-                  const active = fontId === option.id;
-                  return (
-                    <button
-                      key={option.id}
-                      type="button"
-                      onClick={() => onChangeFont(option.id)}
-                      className={`w-full px-3 py-2.5 rounded-xl border text-left flex items-center justify-between gap-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] ${
-                        active
-                          ? 'border-[#2563EB] bg-blue-50/50 text-slate-900'
-                          : 'border-slate-200 hover:border-slate-300 bg-white text-slate-800'
-                      }`}
-                    >
-                      <div className="min-w-0">
-                        <p
-                          className="text-xs font-semibold truncate"
-                          style={{ fontFamily: option.cssFamily }}
-                        >
-                          {option.sample}
-                        </p>
-                        <p className="text-[11px] font-mono text-slate-400 mt-0.5">
-                          {option.label}
-                        </p>
-                      </div>
-                      {active && (
-                        <Check className="w-4 h-4 text-[#2563EB] shrink-0" />
-                      )}
                     </button>
                   );
                 })}

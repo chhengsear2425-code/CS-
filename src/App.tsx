@@ -11,6 +11,7 @@ import {
   Target,
   GraduationCap,
   Award,
+  Send,
   Users,
   UserCog,
   Search,
@@ -21,6 +22,7 @@ import {
   LogOut,
   Loader2,
   FileBarChart2,
+  FolderUp,
 } from 'lucide-react';
 import { auth, googleProvider } from './firebase';
 import {
@@ -46,31 +48,43 @@ import {
   AttendanceRecord,
   CertificateRecord,
   Department,
+  EmployeeDocument,
+  EmployeeDocumentStatus,
+  EmployeeWorkReport,
   KpiGoal,
   LeaveRequest,
   LmsCourse,
   ManagedEmployeeAccount,
   NavTab,
   StaffMember,
+  WorkReportStatus,
 } from './types/hr';
 import {
   INITIAL_ACTIVITIES,
   INITIAL_ATTENDANCE,
   INITIAL_CERTIFICATES,
+  INITIAL_EMPLOYEE_DOCUMENTS,
   INITIAL_KPI_GOALS,
   INITIAL_LEAVE_REQUESTS,
   INITIAL_LMS_COURSES,
   INITIAL_STAFF,
+  INITIAL_WORK_REPORTS,
 } from './data/mockData';
 import { DashboardView } from './components/DashboardView';
 import { AttendanceView } from './components/AttendanceView';
 import { KpiView } from './components/KpiView';
 import { LmsView } from './components/LmsView';
 import { CertificatesView } from './components/CertificatesView';
+import { WorkReportsView } from './components/WorkReportsView';
+import { DocumentsView } from './components/DocumentsView';
 import { StaffProfileUpdates, StaffView } from './components/StaffView';
 import { AccountsView } from './components/AccountsView';
 import { ReportsView } from './components/ReportsView';
 import { LoginView, ServerAuthPayload } from './components/LoginView';
+import {
+  deleteUploadedFileBlob,
+  saveUploadedFileBlob,
+} from './utils/documentStorage';
 import {
   AppFontId,
   AppFontSizeId,
@@ -129,6 +143,13 @@ const NAV_ITEMS: {
     icon: Award,
   },
   {
+    id: 'work-reports',
+    label: 'របាយការណ៍ជូនថ្នាក់លើ',
+    pageTitle: 'របាយការណ៍ និងអាប់ឡូតឯកសារជូន HR',
+    subtitle: 'បុគ្គលិកផ្ញើរបាយការណ៍ការងារ ឬអាប់ឡូតឯកសារផ្សេងៗ ដោយមានផ្នែក HR ជាអ្នកពិនិត្យ និងផ្ទៀងផ្ទាត់',
+    icon: Send,
+  },
+  {
     id: 'staff',
     label: 'ប្រវត្តិរូបបុគ្គលិក',
     pageTitle: 'បញ្ជីប្រវត្តិរូបបុគ្គលិក',
@@ -166,6 +187,19 @@ const RESTRICTED_STAFF_REPORTS_DEPARTMENTS: ReadonlySet<Department> = new Set([
 ]);
 
 const CUSTOM_CERTIFICATES_STORAGE_KEY = 'hrc_custom_certificates_v1';
+const WORK_REPORTS_STORAGE_KEY = 'hrc_work_reports_v1';
+const EMPLOYEE_DOCUMENTS_STORAGE_KEY = 'hrc_employee_documents_v1';
+const SIDEBAR_OPEN_STORAGE_KEY = 'hr_sidebar_open';
+
+function loadSavedSidebarOpen(): boolean {
+  try {
+    const raw = window.localStorage.getItem(SIDEBAR_OPEN_STORAGE_KEY);
+    if (raw === 'false') return false;
+  } catch {
+    // Ignore storage read errors
+  }
+  return true;
+}
 
 function loadSavedCustomCertificates(): CertificateRecord[] {
   try {
@@ -182,6 +216,50 @@ function saveCustomCertificates(list: CertificateRecord[]): void {
   try {
     const customOnly = list.filter((c) => c.id.startsWith('cert-custom-'));
     window.localStorage.setItem(CUSTOM_CERTIFICATES_STORAGE_KEY, JSON.stringify(customOnly));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function loadSavedWorkReports(): EmployeeWorkReport[] {
+  try {
+    const raw = window.localStorage.getItem(WORK_REPORTS_STORAGE_KEY);
+    if (!raw) return INITIAL_WORK_REPORTS;
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return parsed as EmployeeWorkReport[];
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  return INITIAL_WORK_REPORTS;
+}
+
+function saveWorkReports(list: EmployeeWorkReport[]): void {
+  try {
+    window.localStorage.setItem(WORK_REPORTS_STORAGE_KEY, JSON.stringify(list));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function loadSavedEmployeeDocuments(): EmployeeDocument[] {
+  try {
+    const raw = window.localStorage.getItem(EMPLOYEE_DOCUMENTS_STORAGE_KEY);
+    if (!raw) return INITIAL_EMPLOYEE_DOCUMENTS;
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return parsed as EmployeeDocument[];
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  return INITIAL_EMPLOYEE_DOCUMENTS;
+}
+
+function saveEmployeeDocuments(list: EmployeeDocument[]): void {
+  try {
+    window.localStorage.setItem(EMPLOYEE_DOCUMENTS_STORAGE_KEY, JSON.stringify(list));
   } catch {
     // Ignore storage quota errors
   }
@@ -205,7 +283,9 @@ export default function App() {
 
   // Navigation & UI state
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
+  const [workReportsSubTab, setWorkReportsSubTab] = useState<'reports' | 'documents'>('reports');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(() => loadSavedSidebarOpen());
   const [searchQuery, setSearchQuery] = useState('');
   const [notifOpen, setNotifOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -217,9 +297,42 @@ export default function App() {
     getSavedCustomTextColor()
   );
 
+  const navIndicatorRef = useRef<HTMLDivElement>(null);
+  const navButtonRefs = useRef<Partial<Record<NavTab, HTMLButtonElement | null>>>({});
+
   useEffect(() => {
     applyAppearanceToDocument(fontId, surfaceId, fontSizeId, textColorId, customTextColor);
   }, [fontId, surfaceId, fontSizeId, textColorId, customTextColor]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(SIDEBAR_OPEN_STORAGE_KEY, String(sidebarOpen));
+    } catch {
+      // Ignore storage write errors
+    }
+  }, [sidebarOpen]);
+
+  useEffect(() => {
+    const updateIndicator = () => {
+      const indicator = navIndicatorRef.current;
+      if (!indicator) return;
+      const activeButton = navButtonRefs.current[activeTab];
+      if (!activeButton) {
+        indicator.style.opacity = '0';
+        return;
+      }
+      indicator.style.setProperty('--nav-indicator-top', `${activeButton.offsetTop}px`);
+      indicator.style.setProperty('--nav-indicator-height', `${activeButton.offsetHeight}px`);
+      indicator.style.opacity = '1';
+    };
+
+    const rafId = window.requestAnimationFrame(updateIndicator);
+    window.addEventListener('resize', updateIndicator);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', updateIndicator);
+    };
+  }, [activeTab, currentUser, isAdmin, fontId, fontSizeId, sidebarOpen, mobileMenuOpen]);
 
   const canViewStaffAndReports =
     isAdmin ||
@@ -244,6 +357,12 @@ export default function App() {
   const [certificates, setCertificates] = useState<CertificateRecord[]>(() =>
     mergeById(loadSavedCustomCertificates(), INITIAL_CERTIFICATES)
   );
+  const [workReports, setWorkReports] = useState<EmployeeWorkReport[]>(() =>
+    loadSavedWorkReports()
+  );
+  const [employeeDocuments, setEmployeeDocuments] = useState<EmployeeDocument[]>(() =>
+    loadSavedEmployeeDocuments()
+  );
   const [activities, setActivities] = useState<ActivityItem[]>(INITIAL_ACTIVITIES);
 
   // Current user's interactive Check-in / Check-out state
@@ -260,6 +379,8 @@ export default function App() {
   // Signals for quick actions that open modals in child modules
   const [leaveModalSignal, setLeaveModalSignal] = useState(0);
   const [kpiModalSignal, setKpiModalSignal] = useState(0);
+  const [workReportModalSignal, setWorkReportModalSignal] = useState(0);
+  const [documentModalSignal, setDocumentModalSignal] = useState(0);
   const [staffModalSignal, setStaffModalSignal] = useState(0);
   const [accountsModalSignal, setAccountsModalSignal] = useState(0);
   const [selectedStaffIdExternal, setSelectedStaffIdExternal] = useState<string | null>(null);
@@ -618,6 +739,13 @@ export default function App() {
     );
   }
 
+  const isOwnerRole = Boolean(
+    currentUser.department === 'ផ្នែក Owner / Founder' ||
+      /owner|founder|ceo|ម្ចាស់|អគ្គនាយក/i.test(currentUser.role)
+  );
+  const isHrRole = currentUser.department === 'ផ្នែកធនធានមនុស្ស';
+  const canViewAndReviewAllSubmissions = isAdmin || isHrRole || isOwnerRole;
+
   const visibleNavItems = NAV_ITEMS.filter((item) => {
     if (item.adminOnly && !isAdmin) return false;
     if (!canViewStaffAndReports && (item.id === 'staff' || item.id === 'reports')) {
@@ -641,6 +769,11 @@ export default function App() {
   const handleNavigate = (tab: NavTab) => {
     if (tab === 'accounts' && !isAdmin) return;
     if ((tab === 'staff' || tab === 'reports') && !canViewStaffAndReports) return;
+    if (tab === 'documents') {
+      setActiveTab('work-reports');
+      setWorkReportsSubTab('documents');
+      return;
+    }
     setActiveTab(tab);
   };
 
@@ -1132,8 +1265,197 @@ export default function App() {
     showToast(`បានធ្វើបច្ចុប្បន្នភាពប្រវត្តិរូបរបស់ ${updates.name} ដោយជោគជ័យ។`);
   };
 
+  const handleSubmitWorkReport = (
+    draft: Omit<EmployeeWorkReport, 'id' | 'reportCode' | 'submittedAt' | 'status'>
+  ): EmployeeWorkReport => {
+    const now = new Date();
+    const hhmm = now.toLocaleTimeString('en-GB', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    });
+    const year = now.getFullYear();
+    const nextNum = String(workReports.length + 1).padStart(3, '0');
+    const created: EmployeeWorkReport = {
+      ...draft,
+      id: `wr-${Date.now()}`,
+      reportCode: `RPT-${year}-${nextNum}`,
+      submittedAt: `ថ្ងៃនេះ · ${hhmm}`,
+      status: 'កំពុងរង់ចាំពិនិត្យ',
+    };
+
+    setWorkReports((prev) => {
+      const next = [created, ...prev];
+      saveWorkReports(next);
+      return next;
+    });
+
+    pushActivity({
+      title: `${created.authorName} បានផ្ញើ${created.reportType} «${created.title}»`,
+      subtitle: `${created.department} → ${created.recipientManager}`,
+      category: 'kpi',
+      targetTab: 'work-reports',
+    });
+    showToast(`បានផ្ញើរបាយការណ៍ ${created.reportCode} ជូនថ្នាក់លើដោយជោគជ័យ!`);
+    return created;
+  };
+
+  const handleReviewWorkReport = (
+    id: string,
+    status: WorkReportStatus,
+    feedback: string
+  ) => {
+    const reviewedAt = new Date().toLocaleDateString('en-GB');
+    const reviewerName = currentUser.name;
+    let targetReport: EmployeeWorkReport | undefined;
+
+    setWorkReports((prev) => {
+      const next = prev.map((r) => {
+        if (r.id !== id) return r;
+        targetReport = r;
+        return {
+          ...r,
+          status,
+          managerFeedback: feedback,
+          reviewedBy: reviewerName,
+          reviewedAt,
+        };
+      });
+      saveWorkReports(next);
+      return next;
+    });
+
+    if (targetReport) {
+      const reviewerLabel = isOwnerRole && !isHrRole ? 'Owner' : 'ផ្នែក HR';
+      pushActivity({
+        title: `${reviewerLabel} (${reviewerName}) បានពិនិត្យរបាយការណ៍ «${targetReport.title}»`,
+        subtitle: `${targetReport.authorName} · ${status}`,
+        category: 'kpi',
+        targetTab: 'work-reports',
+      });
+    }
+    showToast(
+      `${isOwnerRole && !isHrRole ? 'Owner' : 'ផ្នែក HR'} បានធ្វើបច្ចុប្បន្នភាពស្ថានភាពរបាយការណ៍រួចរាល់។`
+    );
+  };
+
+  const handleDeleteWorkReport = (id: string) => {
+    const target = workReports.find((r) => r.id === id);
+    if (target?.attachmentFileId) {
+      void deleteUploadedFileBlob(target.attachmentFileId);
+    }
+    setWorkReports((prev) => {
+      const next = prev.filter((r) => r.id !== id);
+      saveWorkReports(next);
+      return next;
+    });
+    showToast('បានលុបរបាយការណ៍ចេញពីបញ្ជីរួចរាល់។');
+  };
+
+  const handleUploadEmployeeDocument = async (
+    draft: Omit<
+      EmployeeDocument,
+      'id' | 'documentCode' | 'uploadedAt' | 'uploadedDate' | 'status' | 'hasStoredFile'
+    >,
+    file: File
+  ): Promise<EmployeeDocument> => {
+    const now = new Date();
+    const hhmm = now.toLocaleTimeString('en-GB', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    });
+    const year = now.getFullYear();
+    const docId = `doc-${Date.now()}`;
+    const nextNum = String(employeeDocuments.length + 1).padStart(3, '0');
+
+    await saveUploadedFileBlob(docId, file);
+
+    const created: EmployeeDocument = {
+      ...draft,
+      id: docId,
+      documentCode: `DOC-${year}-${nextNum}`,
+      uploadedAt: `ថ្ងៃនេះ · ${hhmm}`,
+      uploadedDate: now.toISOString().slice(0, 10),
+      hasStoredFile: true,
+      status: 'កំពុងរង់ចាំ HR ពិនិត្យ',
+    };
+
+    setEmployeeDocuments((prev) => {
+      const next = [created, ...prev];
+      saveEmployeeDocuments(next);
+      return next;
+    });
+
+    pushActivity({
+      title: `${created.uploaderName} បានអាប់ឡូតឯកសារ «${created.title}»`,
+      subtitle: `${created.department} · ${created.category}`,
+      category: 'documents',
+      targetTab: 'documents',
+    });
+    showToast(`បានអាប់ឡូតឯកសារ ${created.documentCode} ជូនផ្នែក HR ដោយជោគជ័យ!`);
+    return created;
+  };
+
+  const handleReviewEmployeeDocument = (
+    id: string,
+    status: EmployeeDocumentStatus,
+    hrNote: string
+  ) => {
+    const reviewedAt = new Date().toLocaleDateString('en-GB');
+    const reviewerName = currentUser.name;
+    let targetDoc: EmployeeDocument | undefined;
+
+    setEmployeeDocuments((prev) => {
+      const next = prev.map((d) => {
+        if (d.id !== id) return d;
+        targetDoc = d;
+        return {
+          ...d,
+          status,
+          hrNote,
+          reviewedBy: reviewerName,
+          reviewedAt,
+        };
+      });
+      saveEmployeeDocuments(next);
+      return next;
+    });
+
+    if (targetDoc) {
+      const reviewerLabel = isOwnerRole && !isHrRole ? 'Owner' : 'ផ្នែក HR';
+      pushActivity({
+        title: `${reviewerLabel} (${reviewerName}) បានពិនិត្យឯកសារ «${targetDoc.title}»`,
+        subtitle: `${targetDoc.uploaderName} · ${status}`,
+        category: 'documents',
+        targetTab: 'documents',
+      });
+    }
+    showToast(
+      `${isOwnerRole && !isHrRole ? 'Owner' : 'ផ្នែក HR'} បានធ្វើបច្ចុប្បន្នភាពស្ថានភាពឯកសាររួចរាល់។`
+    );
+  };
+
+  const handleDeleteEmployeeDocument = (id: string) => {
+    void deleteUploadedFileBlob(id);
+    setEmployeeDocuments((prev) => {
+      const next = prev.filter((d) => d.id !== id);
+      saveEmployeeDocuments(next);
+      return next;
+    });
+    showToast('បានលុបឯកសារចេញពីប្រព័ន្ធរួចរាល់។');
+  };
+
   const handleQuickAction = (
-    action: 'checkin' | 'leave' | 'kpi' | 'staff' | 'reports' | 'create-account'
+    action:
+      | 'checkin'
+      | 'leave'
+      | 'kpi'
+      | 'work-report'
+      | 'upload-document'
+      | 'staff'
+      | 'reports'
+      | 'create-account'
   ) => {
     if (action === 'checkin') {
       handleNavigate('attendance');
@@ -1143,6 +1465,13 @@ export default function App() {
     } else if (action === 'kpi') {
       handleNavigate('kpi');
       setKpiModalSignal((s) => s + 1);
+    } else if (action === 'work-report') {
+      handleNavigate('work-reports');
+      setWorkReportsSubTab('reports');
+      setWorkReportModalSignal((s) => s + 1);
+    } else if (action === 'upload-document') {
+      handleNavigate('documents');
+      setDocumentModalSignal((s) => s + 1);
     } else if (action === 'staff' && canViewStaffAndReports) {
       handleNavigate('staff');
       setStaffModalSignal((s) => s + 1);
@@ -1151,6 +1480,14 @@ export default function App() {
     } else if (action === 'create-account' && isAdmin) {
       handleNavigate('accounts');
       setAccountsModalSignal((s) => s + 1);
+    }
+  };
+
+  const handleToggleSidebarMenu = () => {
+    if (window.innerWidth >= 1024) {
+      setSidebarOpen((prev) => !prev);
+    } else {
+      setMobileMenuOpen((prev) => !prev);
     }
   };
 
@@ -1218,85 +1555,88 @@ export default function App() {
 
       {/* Fixed Left Sidebar Navigation */}
       <aside
-        className={`fixed inset-y-0 left-0 z-50 w-64 app-sidebar-surface border-r border-slate-200 flex flex-col transition-transform duration-200 ease-out lg:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-50 w-64 app-sidebar-surface border-r border-slate-200 flex flex-col transition-transform duration-200 ease-out ${
           mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'
-        }`}
+        } ${sidebarOpen ? 'lg:translate-x-0' : 'lg:-translate-x-full'}`}
         aria-label="ម៉ឺនុយរុករកចម្បង"
       >
         {/* Brand Header */}
-        <div className="h-16 px-4 bg-[#001daf] border-b border-slate-100 flex items-center justify-between shrink-0">
+        <div className="h-16 px-4 border-b border-slate-100 flex items-center justify-between shrink-0">
           <button
             type="button"
             onClick={() => {
               setActiveTab('dashboard');
               setMobileMenuOpen(false);
             }}
-            className="flex items-center gap-3 min-w-0 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] rounded-lg"
+            className="flex items-center gap-2.5 min-w-0 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] rounded-lg"
           >
-            <span className="w-10 h-10 rounded-xl bg-[#2563EB] shadow-sm flex items-center justify-center shrink-0">
-              <svg
-                viewBox="0 0 32 32"
-                className="w-8 h-8 text-white"
-                aria-hidden="true"
-              >
-                <text
-                  x="16"
-                  y="22.5"
-                  textAnchor="middle"
-                  fill="currentColor"
-                  fontFamily="system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
-                  fontWeight="800"
-                  fontSize="19"
-                  letterSpacing="-0.5"
-                >
-                  CS
-                </text>
-              </svg>
+            <span className="h-11 flex items-center justify-center shrink-0 overflow-hidden">
+              <img
+                src="/assets/aistudio/Logo___.______74f9758e.png"
+                alt="សាកលវិទ្យាល័យភូមិន្ទភ្នំពេញ - អប់រំពេញមួយជីវិត"
+                className="h-16 w-auto max-w-none object-contain"
+              />
             </span>
-            <span className="text-[24.5px] leading-[28px] font-bold tracking-tight text-[#e4e8f3] truncate">
+            <span className="text-[14.5px] leading-[28px] font-bold tracking-tight text-slate-900 truncate">
               កម្មវិធី គ្រប់គ្រងបុគ្គលិក
             </span>
           </button>
 
           <button
             type="button"
-            onClick={() => setMobileMenuOpen(false)}
-            className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg lg:hidden"
-            aria-label="បិទម៉ឺនុយ"
+            onClick={() => {
+              setMobileMenuOpen(false);
+              if (window.innerWidth >= 1024) {
+                setSidebarOpen(false);
+              }
+            }}
+            className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors shrink-0"
+            title="លាក់ម៉ឺនុយ"
+            aria-label="លាក់ម៉ឺនុយ"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Navigation Links */}
-        <nav className="flex-1 p-3.5 space-y-1 overflow-y-auto">
-          {visibleNavItems.map((item) => {
-            const Icon = item.icon;
-            const isActive = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => {
-                  setActiveTab(item.id);
-                  setMobileMenuOpen(false);
-                }}
-                aria-current={isActive ? 'page' : undefined}
-                className={`w-full flex items-center gap-3 px-3.5 py-2.5 text-sm font-medium rounded-xl transition-colors whitespace-nowrap ${
-                  isActive
-                    ? 'bg-blue-50 text-[#2563EB]'
-                    : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-                }`}
-              >
-                <Icon
-                  className={`w-4.5 h-4.5 shrink-0 ${
-                    isActive ? 'text-[#2563EB]' : 'text-slate-400'
+        <nav className="flex-1 p-3.5 overflow-y-auto">
+          <div className="relative space-y-1">
+            <div
+              ref={navIndicatorRef}
+              aria-hidden="true"
+              className="sidebar-nav-indicator pointer-events-none absolute inset-x-0 top-0 z-0 rounded-xl bg-[#032561] shadow-sm opacity-0"
+            />
+            {visibleNavItems.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  ref={(el) => {
+                    navButtonRefs.current[item.id] = el;
+                  }}
+                  type="button"
+                  onClick={() => {
+                    setActiveTab(item.id);
+                    setMobileMenuOpen(false);
+                  }}
+                  aria-current={isActive ? 'page' : undefined}
+                  className={`relative z-10 w-full flex items-center gap-3 px-3.5 py-2.5 text-sm font-medium rounded-xl transition-colors duration-200 whitespace-nowrap ${
+                    isActive
+                      ? 'text-white'
+                      : 'text-slate-600 hover:bg-slate-100/70 hover:text-slate-900'
                   }`}
-                />
-                <span className="truncate">{item.label}</span>
-              </button>
-            );
-          })}
+                >
+                  <Icon
+                    className={`w-4.5 h-4.5 shrink-0 transition-colors duration-200 ${
+                      isActive ? 'text-white' : 'text-slate-400'
+                    }`}
+                  />
+                  <span className="truncate">{item.label}</span>
+                </button>
+              );
+            })}
+          </div>
         </nav>
 
         {/* Sidebar Profile Shortcut & Logout */}
@@ -1311,11 +1651,11 @@ export default function App() {
                 src={currentUser.avatarUrl}
                 alt={currentUser.name}
                 referrerPolicy="no-referrer"
-                className="w-9 h-9 rounded-lg object-cover border border-slate-200 shrink-0"
+                className="w-9 h-9 rounded-full object-cover ring-2 ring-indigo-500/80 shrink-0"
               />
             ) : (
               <div
-                className={`w-9 h-9 rounded-lg border text-xs font-semibold flex items-center justify-center shrink-0 ${currentUser.avatarTone}`}
+                className={`w-9 h-9 rounded-full border-2 text-xs font-semibold flex items-center justify-center shrink-0 ${currentUser.avatarTone}`}
               >
                 {currentUser.initials}
               </div>
@@ -1342,20 +1682,26 @@ export default function App() {
       </aside>
 
       {/* Main Content Area Wrapper */}
-      <div className="flex-1 flex flex-col min-w-0 lg:pl-64">
+      <div
+        className={`flex-1 flex flex-col min-w-0 transition-[padding] duration-200 ease-out ${
+          sidebarOpen ? 'lg:pl-64' : 'lg:pl-0'
+        }`}
+      >
         {/* Clean Top Header */}
-        <header className="sticky top-0 z-30 h-16 bg-[#0000af] text-[#000000] backdrop-blur-xs border-b border-slate-200 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4">
-          {/* Left: Mobile Trigger & Page Title */}
+        <header className="sticky top-0 z-30 h-16 app-header-surface backdrop-blur-xs border-b border-slate-200 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4">
+          {/* Left: 3-Line Hamburger Sidebar Toggle & Page Title */}
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
-              onClick={() => setMobileMenuOpen(true)}
-              className="p-2 -ml-2 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg lg:hidden shrink-0"
-              aria-label="បើកម៉ឺនុយ"
+              onClick={handleToggleSidebarMenu}
+              className="p-2 -ml-2 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]"
+              title={sidebarOpen ? 'លាក់ប៊ូតុងម៉ឺនុយ' : 'បង្ហាញប៊ូតុងម៉ឺនុយ'}
+              aria-label={sidebarOpen ? 'លាក់ប៊ូតុងម៉ឺនុយ' : 'បង្ហាញប៊ូតុងម៉ឺនុយ'}
+              aria-expanded={sidebarOpen}
             >
               <Menu className="w-5 h-5" />
             </button>
-            <h1 className="text-[25.5px] leading-[38px] font-bold text-[#e2e2f3] truncate">
+            <h1 className="text-[25.5px] leading-[38px] font-bold text-slate-900 truncate">
               {currentNav.pageTitle}
             </h1>
           </div>
@@ -1552,20 +1898,20 @@ export default function App() {
                   src={currentUser.avatarUrl}
                   alt={currentUser.name}
                   referrerPolicy="no-referrer"
-                  className="w-8 h-8 rounded-lg object-cover border border-slate-200 shrink-0"
+                  className="w-9 h-9 rounded-full object-cover ring-2 ring-indigo-500/80 shrink-0"
                 />
               ) : (
                 <div
-                  className={`w-8 h-8 rounded-lg border text-xs font-semibold flex items-center justify-center shrink-0 ${currentUser.avatarTone}`}
+                  className={`w-9 h-9 rounded-full border-2 text-xs font-semibold flex items-center justify-center shrink-0 ${currentUser.avatarTone}`}
                 >
                   {currentUser.initials}
                 </div>
               )}
               <div className="hidden sm:block text-left leading-tight">
-                <p className="text-xs font-semibold text-[#ffffff] whitespace-nowrap">
+                <p className="text-xs font-semibold text-slate-900 whitespace-nowrap">
                   {currentUser.name}
                 </p>
-                <p className="text-[11px] text-[#ffffff] whitespace-nowrap max-w-[140px] truncate">
+                <p className="text-[11px] text-slate-500 whitespace-nowrap max-w-[140px] truncate">
                   {currentUser.email || currentUser.department}
                 </p>
               </div>
@@ -1576,7 +1922,7 @@ export default function App() {
               onClick={handleLogout}
               title="ចាកចេញពីប្រព័ន្ធ"
               aria-label="ចាកចេញពីប្រព័ន្ធ"
-              className="p-2 bg-[#eb1212] border-[#601e1e] text-[#f6fcff] hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]"
+              className="p-2 text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]"
             >
               <LogOut className="w-4.5 h-4.5" />
             </button>
@@ -1584,9 +1930,9 @@ export default function App() {
         </header>
 
         {/* Main Scrollable Viewport */}
-        <main className="flex-1 px-4 sm:px-6 lg:px-8 py-6 max-w-[1400px] w-full mx-auto bg-[#111328]">
+        <main className="flex-1 px-4 sm:px-6 lg:px-8 py-6 max-w-[1400px] w-full mx-auto">
           <div className="mb-6">
-            <p className="text-xs sm:text-sm bg-[#b4092b] border-[#f4fffc] border-dotted text-[#fffcfc] ml-[0px] mr-[0px] h-[37px] w-[1310px] pl-[0px] text-center font-bold no-underline leading-[35px] font-['Kantumruy_Pro']">{currentNav.subtitle}</p>
+            <p className="text-[21px] border-slate-200 border-dotted text-slate-600 ml-[0px] mr-[0px] min-h-[37px] max-w-full w-[1310px] pl-[0px] text-center font-bold no-underline leading-[35px]">{currentNav.subtitle}</p>
           </div>
 
           {activeTab === 'dashboard' && (
@@ -1664,11 +2010,73 @@ export default function App() {
             />
           )}
 
+          {activeTab === 'work-reports' && (
+            <div className="space-y-5">
+              {/* Sub-tab Switcher: Work Reports & Document Uploads for HR */}
+              <div className="bg-white border border-slate-200 rounded-xl p-1.5 inline-flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setWorkReportsSubTab('reports')}
+                  className={`inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                    workReportsSubTab === 'reports'
+                      ? 'bg-[#2563EB] text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                  }`}
+                >
+                  <Send className="w-4 h-4 shrink-0" />
+                  <span>របាយការណ៍ការងារជូន HR</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setWorkReportsSubTab('documents')}
+                  className={`inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                    workReportsSubTab === 'documents'
+                      ? 'bg-[#2563EB] text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                  }`}
+                >
+                  <FolderUp className="w-4 h-4 shrink-0" />
+                  <span>អាប់ឡូតឯកសារជូន HR</span>
+                </button>
+              </div>
+
+              {workReportsSubTab === 'reports' ? (
+                <WorkReportsView
+                  currentUser={currentUser}
+                  reports={workReports}
+                  isAdmin={isAdmin}
+                  isOwner={isOwnerRole}
+                  canReviewAllReports={canViewAndReviewAllSubmissions}
+                  onSubmitReport={handleSubmitWorkReport}
+                  onReviewReport={handleReviewWorkReport}
+                  onDeleteReport={handleDeleteWorkReport}
+                  openSubmitModalSignal={workReportModalSignal}
+                  searchQuery={searchQuery}
+                />
+              ) : (
+                <DocumentsView
+                  currentUser={currentUser}
+                  documents={employeeDocuments}
+                  isAdmin={isAdmin}
+                  isOwner={isOwnerRole}
+                  canReviewAllDocuments={canViewAndReviewAllSubmissions}
+                  onUploadDocument={handleUploadEmployeeDocument}
+                  onReviewDocument={handleReviewEmployeeDocument}
+                  onDeleteDocument={handleDeleteEmployeeDocument}
+                  openUploadModalSignal={documentModalSignal}
+                  searchQuery={searchQuery}
+                  onNotify={showToast}
+                />
+              )}
+            </div>
+          )}
+
           {activeTab === 'staff' && canViewStaffAndReports && (
             <StaffView
               staff={staff}
               currentUserId={currentUser.id}
               isAdmin={isAdmin}
+              canManageStaffCv={canViewAndReviewAllSubmissions}
               adminSessionToken={adminApiToken}
               onAdminTokenExpired={() => {
                 setAdminApiToken(null);

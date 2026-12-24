@@ -4,6 +4,8 @@ export type NavTab =
   | 'kpi'
   | 'lms'
   | 'certificates'
+  | 'work-reports'
+  | 'documents'
   | 'staff'
   | 'reports'
   | 'accounts';
@@ -106,6 +108,15 @@ export interface LmsCourse {
 
 export type StaffStatus = 'កំពុងបម្រើការ' | 'សាកល្បងការងារ';
 
+export interface StaffCvAttachment {
+  fileId: string;
+  fileName: string;
+  fileType: string;
+  fileSize: number;
+  uploadedAt: string;
+  hasStoredFile: boolean;
+}
+
 export interface StaffMember {
   id: string;
   employeeCode: string;
@@ -124,6 +135,7 @@ export interface StaffMember {
   location: string;
   kpiScore: number;
   completedCourses: string[];
+  cv?: StaffCvAttachment;
 }
 
 export interface ActivityItem {
@@ -131,7 +143,7 @@ export interface ActivityItem {
   title: string;
   subtitle: string;
   time: string;
-  category: 'leave' | 'lms' | 'attendance' | 'kpi' | 'staff';
+  category: 'leave' | 'lms' | 'attendance' | 'kpi' | 'staff' | 'documents';
   unread?: boolean;
   targetTab: NavTab;
 }
@@ -158,4 +170,80 @@ export interface CertificateRecord {
   signatureDataUrl?: string;
   scorePercent?: number;
   courseId?: string;
+}
+
+export type WorkReportType =
+  | 'របាយការណ៍ប្រចាំថ្ងៃ'
+  | 'របាយការណ៍ប្រចាំសប្តាហ៍'
+  | 'របាយការណ៍ប្រចាំខែ'
+  | 'របាយការណ៍បន្ទាន់ / បញ្ហាការងារ';
+
+export type WorkReportStatus =
+  | 'កំពុងរង់ចាំពិនិត្យ'
+  | 'ថ្នាក់លើបានពិនិត្យ'
+  | 'ត្រូវកែសម្រួលបន្ថែម';
+
+export type WorkReportPriority = 'ធម្មតា' | 'សំខាន់' | 'បន្ទាន់';
+
+export interface EmployeeWorkReport {
+  id: string;
+  reportCode: string;
+  authorId: string;
+  authorName: string;
+  authorRole: string;
+  department: Department;
+  recipientManager: string;
+  reportType: WorkReportType;
+  priority: WorkReportPriority;
+  reportDate: string;
+  submittedAt: string;
+  title: string;
+  completedTasks: string;
+  challenges?: string;
+  nextPlan?: string;
+  attachmentUrl?: string;
+  attachmentName?: string;
+  attachmentMimeType?: string;
+  attachmentSize?: number;
+  attachmentFileId?: string;
+  status: WorkReportStatus;
+  managerFeedback?: string;
+  reviewedBy?: string;
+  reviewedAt?: string;
+}
+
+export type EmployeeDocumentCategory =
+  | 'ឯកសារផ្ទាល់ខ្លួន (អត្តសញ្ញាណប័ណ្ណ / CV)'
+  | 'កិច្ចសន្យា និងលិខិតរដ្ឋបាល'
+  | 'ឯកសារការងារ / របាយការណ៍'
+  | 'វិក្កយបត្រ និងហិរញ្ញវត្ថុ'
+  | 'សញ្ញាបត្រ / វិញ្ញាបនបត្រ'
+  | 'ឯកសារផ្សេងៗ';
+
+export type EmployeeDocumentStatus =
+  | 'កំពុងរង់ចាំ HR ពិនិត្យ'
+  | 'HR បានផ្ទៀងផ្ទាត់'
+  | 'ស្នើអាប់ឡូតឡើងវិញ';
+
+export interface EmployeeDocument {
+  id: string;
+  documentCode: string;
+  uploaderId: string;
+  uploaderName: string;
+  uploaderRole: string;
+  department: Department;
+  recipientDepartment?: string;
+  title: string;
+  category: EmployeeDocumentCategory;
+  description?: string;
+  fileName: string;
+  fileType: string;
+  fileSize: number;
+  uploadedAt: string;
+  uploadedDate: string;
+  hasStoredFile: boolean;
+  status: EmployeeDocumentStatus;
+  hrNote?: string;
+  reviewedBy?: string;
+  reviewedAt?: string;
 }

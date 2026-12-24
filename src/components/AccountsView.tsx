@@ -915,10 +915,10 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
                               src={acc.avatarUrl}
                               alt={acc.name}
                               referrerPolicy="no-referrer"
-                              className="w-9 h-9 rounded-lg object-cover border border-slate-200 shrink-0"
+                              className="w-9 h-9 rounded-full object-cover ring-2 ring-indigo-500/75 shrink-0"
                             />
                           ) : (
-                            <div className="w-9 h-9 rounded-lg bg-blue-50 text-[#2563EB] border border-blue-200/70 text-xs font-semibold flex items-center justify-center shrink-0">
+                            <div className="w-9 h-9 rounded-full bg-blue-50 text-[#2563EB] border-2 border-blue-200/80 text-xs font-semibold flex items-center justify-center shrink-0">
                               {Array.from(acc.name.trim()).slice(0, 2).join('') || 'HR'}
                             </div>
                           )}
@@ -1065,10 +1065,10 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
                   <img
                     src={avatarUrl}
                     alt="រូប Profile បុគ្គលិក"
-                    className="w-12 h-12 rounded-xl object-cover border border-slate-200 shrink-0"
+                    className="w-12 h-12 rounded-full object-cover ring-2 ring-indigo-500/75 shrink-0"
                   />
                 ) : (
-                  <div className="w-12 h-12 rounded-xl bg-white border border-dashed border-slate-300 text-slate-400 flex items-center justify-center shrink-0">
+                  <div className="w-12 h-12 rounded-full bg-white border border-dashed border-slate-300 text-slate-400 flex items-center justify-center shrink-0">
                     <Camera className="w-5 h-5" />
                   </div>
                 )}

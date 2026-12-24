@@ -34,10 +34,12 @@ const SESSION_SIGNING_KEY =
     : crypto.randomBytes(32).toString('hex');
 
 const SESSION_TTL_MS = 1000 * 60 * 60 * 8; // 8 hours
+const MAX_BEARER_TOKEN_LENGTH = 2048;
 const USERNAME_PATTERN = /^[a-zA-Z0-9._-]{3,50}$/;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const ACCOUNT_ID_PATTERN = /^emp_[a-f0-9]{12}$/;
 const SAFE_AVATAR_PATTERN =
-  /^(https:\/\/.+|\/src\/assets\/images\/[a-zA-Z0-9._-]+|data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+)$/;
+  /^(https:\/\/[^\s"'<>]{1,2040}|\/src\/assets\/images\/[a-zA-Z0-9._-]+|data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+)$/;
 const MAX_AVATAR_LENGTH = 120_000;
 const VALID_DEPARTMENTS = new Set([
   'ផ្នែក Owner / Founder',
@@ -79,6 +81,24 @@ interface StoredEmployeeAccount {
   createdAt: string;
 }
 
+interface AdminProfileOverrides {
+  displayName?: string;
+  role?: string;
+  department?: string;
+  email?: string;
+  phone?: string;
+}
+
+interface PersistedServerStore {
+  version: 1;
+  fallbackSessionSecret?: string;
+  claimedAdmin: ClaimedAdminRecord | null;
+  adminAvatarUrl?: string;
+  adminProfileOverrides: AdminProfileOverrides;
+  employeeAccounts: StoredEmployeeAccount[];
+  revokedAccountIds: string[];
+}
+
 interface SessionPayload {
   sub: string;
   accountId: string;
@@ -87,37 +107,207 @@ interface SessionPayload {
   exp: number;
 }
 
+const DATA_DIR = path.resolve(__dirname, '.data');
+const STORE_FILE = path.join(DATA_DIR, 'hr-server-store.json');
+
 // One-time claimed fallback credential (overridden whenever process.env.ADMIN_PASSWORD is set)
 let claimedAdmin: ClaimedAdminRecord | null = null;
 let adminAvatarUrl: string | undefined;
-let adminProfileOverrides: {
-  displayName?: string;
-  role?: string;
-  department?: string;
-  email?: string;
-  phone?: string;
-} = {};
+let adminProfileOverrides: AdminProfileOverrides = {};
+let persistedFallbackSecret: string | undefined;
 const employeeAccounts = new Map<string, StoredEmployeeAccount>();
-const revokedTokens = new Set<string>();
+// Map token jti -> expiration timestamp (ms) so expired entries are automatically pruned
+const revokedTokenJtis = new Map<string, number>();
 const revokedAccountIds = new Set<string>();
 
-// Simple per-IP rate limiting for auth endpoints
+function loadServerStore(): void {
+  try {
+    if (!fs.existsSync(STORE_FILE)) return;
+    const raw = fs.readFileSync(STORE_FILE, 'utf8');
+    const parsed = JSON.parse(raw) as Partial<PersistedServerStore>;
+    if (!parsed || typeof parsed !== 'object') return;
+
+    if (
+      typeof parsed.fallbackSessionSecret === 'string' &&
+      parsed.fallbackSessionSecret.length >= 32
+    ) {
+      persistedFallbackSecret = parsed.fallbackSessionSecret;
+    }
+
+    if (
+      parsed.claimedAdmin &&
+      typeof parsed.claimedAdmin.username === 'string' &&
+      typeof parsed.claimedAdmin.salt === 'string' &&
+      typeof parsed.claimedAdmin.hashHex === 'string'
+    ) {
+      claimedAdmin = {
+        username: parsed.claimedAdmin.username,
+        salt: parsed.claimedAdmin.salt,
+        hashHex: parsed.claimedAdmin.hashHex,
+      };
+    }
+
+    if (typeof parsed.adminAvatarUrl === 'string') {
+      const safe = sanitizeAvatarUrl(parsed.adminAvatarUrl);
+      adminAvatarUrl = safe || undefined;
+    }
+
+    if (parsed.adminProfileOverrides && typeof parsed.adminProfileOverrides === 'object') {
+      adminProfileOverrides = {
+        displayName:
+          typeof parsed.adminProfileOverrides.displayName === 'string'
+            ? parsed.adminProfileOverrides.displayName.slice(0, 100)
+            : undefined,
+        role:
+          typeof parsed.adminProfileOverrides.role === 'string'
+            ? parsed.adminProfileOverrides.role.slice(0, 100)
+            : undefined,
+        department:
+          typeof parsed.adminProfileOverrides.department === 'string' &&
+          VALID_DEPARTMENTS.has(parsed.adminProfileOverrides.department)
+            ? parsed.adminProfileOverrides.department
+            : undefined,
+        email:
+          typeof parsed.adminProfileOverrides.email === 'string'
+            ? parsed.adminProfileOverrides.email.slice(0, 160)
+            : undefined,
+        phone:
+          typeof parsed.adminProfileOverrides.phone === 'string'
+            ? parsed.adminProfileOverrides.phone.slice(0, 40)
+            : undefined,
+      };
+    }
+
+    if (Array.isArray(parsed.employeeAccounts)) {
+      for (const item of parsed.employeeAccounts) {
+        if (
+          item &&
+          typeof item.id === 'string' &&
+          ACCOUNT_ID_PATTERN.test(item.id) &&
+          typeof item.username === 'string' &&
+          typeof item.name === 'string' &&
+          typeof item.salt === 'string' &&
+          typeof item.hashHex === 'string' &&
+          (item.status === 'active' || item.status === 'disabled')
+        ) {
+          employeeAccounts.set(item.id, {
+            id: item.id,
+            username: item.username,
+            name: item.name.slice(0, 100),
+            email: typeof item.email === 'string' ? item.email.slice(0, 160) : '',
+            phone: typeof item.phone === 'string' ? item.phone.slice(0, 40) : '012 000 000',
+            role: typeof item.role === 'string' ? item.role.slice(0, 100) : 'បុគ្គលិក',
+            department:
+              typeof item.department === 'string' && VALID_DEPARTMENTS.has(item.department)
+                ? item.department
+                : 'ផ្នែកធនធានមនុស្ស',
+            avatarUrl:
+              typeof item.avatarUrl === 'string'
+                ? sanitizeAvatarUrl(item.avatarUrl) || undefined
+                : undefined,
+            status: item.status,
+            salt: item.salt,
+            hashHex: item.hashHex,
+            createdAt: typeof item.createdAt === 'string' ? item.createdAt : '',
+          });
+        }
+      }
+    }
+
+    if (Array.isArray(parsed.revokedAccountIds)) {
+      for (const id of parsed.revokedAccountIds) {
+        if (typeof id === 'string' && ACCOUNT_ID_PATTERN.test(id)) {
+          revokedAccountIds.add(id);
+        }
+      }
+    }
+  } catch (err) {
+    console.error('Failed to load persisted HR store; starting with clean state:', err);
+  }
+}
+
+function persistServerStore(): void {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
+    const payload: PersistedServerStore = {
+      version: 1,
+      fallbackSessionSecret: persistedFallbackSecret,
+      claimedAdmin,
+      adminAvatarUrl,
+      adminProfileOverrides,
+      employeeAccounts: Array.from(employeeAccounts.values()),
+      revokedAccountIds: Array.from(revokedAccountIds),
+    };
+    const tmpFile = `${STORE_FILE}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+    fs.writeFileSync(tmpFile, JSON.stringify(payload, null, 2), {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
+    fs.renameSync(tmpFile, STORE_FILE);
+  } catch (err) {
+    console.error('Failed to persist HR store atomically:', err);
+  }
+}
+
+loadServerStore();
+
+if (!persistedFallbackSecret) {
+  persistedFallbackSecret = crypto.randomBytes(32).toString('hex');
+  persistServerStore();
+}
+
+// Prefer SESSION_SECRET env var; fall back to persisted per-instance random key so sessions survive restarts
+const EFFECTIVE_SESSION_SIGNING_KEY =
+  process.env.SESSION_SECRET && process.env.SESSION_SECRET.trim().length >= 16
+    ? process.env.SESSION_SECRET.trim()
+    : persistedFallbackSecret || SESSION_SIGNING_KEY;
+
+// Simple per-IP rate limiting for auth & account mutation endpoints (bounded memory)
 const RATE_WINDOW_MS = 5 * 60 * 1000;
 const MAX_ATTEMPTS_PER_WINDOW = 20;
+const MAX_RATE_BUCKETS = 5_000;
 const loginAttempts = new Map<string, { count: number; resetAt: number }>();
 
-function checkRateLimit(ip: string): boolean {
+function pruneRateBuckets(now: number): void {
+  for (const [key, value] of loginAttempts.entries()) {
+    if (value.resetAt <= now) {
+      loginAttempts.delete(key);
+    }
+  }
+  if (loginAttempts.size > MAX_RATE_BUCKETS) {
+    const excess = loginAttempts.size - MAX_RATE_BUCKETS;
+    let removed = 0;
+    for (const key of loginAttempts.keys()) {
+      loginAttempts.delete(key);
+      removed += 1;
+      if (removed >= excess) break;
+    }
+  }
+}
+
+function checkRateLimit(ip: string, maxAttempts = MAX_ATTEMPTS_PER_WINDOW): boolean {
   const now = Date.now();
+  if (loginAttempts.size > 500) {
+    pruneRateBuckets(now);
+  }
   const entry = loginAttempts.get(ip);
   if (!entry || entry.resetAt <= now) {
     loginAttempts.set(ip, { count: 1, resetAt: now + RATE_WINDOW_MS });
     return true;
   }
-  if (entry.count >= MAX_ATTEMPTS_PER_WINDOW) {
+  if (entry.count >= maxAttempts) {
     return false;
   }
   entry.count += 1;
   return true;
+}
+
+function pruneRevokedTokens(now: number): void {
+  for (const [jti, exp] of revokedTokenJtis.entries()) {
+    if (exp <= now) {
+      revokedTokenJtis.delete(jti);
+    }
+  }
 }
 
 function getEnvAdminConfig(): { username: string; password: string } | null {
@@ -205,19 +395,19 @@ function signSessionToken(
   };
   const encodedPayload = Buffer.from(JSON.stringify(payload)).toString('base64url');
   const signature = crypto
-    .createHmac('sha256', SESSION_SIGNING_KEY)
+    .createHmac('sha256', EFFECTIVE_SESSION_SIGNING_KEY)
     .update(encodedPayload)
     .digest('base64url');
   return `${encodedPayload}.${signature}`;
 }
 
 function verifySessionToken(token: string): SessionPayload | null {
-  if (!token || revokedTokens.has(token)) return null;
+  if (!token || token.length > MAX_BEARER_TOKEN_LENGTH) return null;
   const parts = token.split('.');
   if (parts.length !== 2) return null;
   const [encodedPayload, signature] = parts;
   const expectedSig = crypto
-    .createHmac('sha256', SESSION_SIGNING_KEY)
+    .createHmac('sha256', EFFECTIVE_SESSION_SIGNING_KEY)
     .update(encodedPayload)
     .digest('base64url');
 
@@ -229,14 +419,21 @@ function verifySessionToken(token: string): SessionPayload | null {
     const payload = JSON.parse(
       Buffer.from(encodedPayload, 'base64url').toString('utf8')
     ) as Partial<SessionPayload>;
+    const now = Date.now();
     if (
       typeof payload.sub !== 'string' ||
       typeof payload.accountId !== 'string' ||
       (payload.role !== 'admin' && payload.role !== 'employee') ||
       typeof payload.jti !== 'string' ||
       typeof payload.exp !== 'number' ||
-      payload.exp <= Date.now()
+      payload.exp <= now
     ) {
+      return null;
+    }
+    if (revokedTokenJtis.size > 500) {
+      pruneRevokedTokens(now);
+    }
+    if (revokedTokenJtis.has(payload.jti)) {
       return null;
     }
     if (payload.role === 'employee' && revokedAccountIds.has(payload.accountId)) {
@@ -251,7 +448,9 @@ function verifySessionToken(token: string): SessionPayload | null {
 function extractBearerToken(req: Request): string | null {
   const header = req.headers.authorization;
   if (!header || !header.startsWith('Bearer ')) return null;
-  return header.slice('Bearer '.length).trim() || null;
+  const token = header.slice('Bearer '.length).trim();
+  if (!token || token.length > MAX_BEARER_TOKEN_LENGTH) return null;
+  return token;
 }
 
 function requireAdminAuth(req: Request, res: Response, next: NextFunction): void {
@@ -320,18 +519,39 @@ function verifyAdminCredentials(rawUsername: string, rawPassword: string): strin
 
 async function startServer() {
   const app = express();
+  app.disable('x-powered-by');
   app.set('trust proxy', 1);
+
+  // Baseline security headers (intentionally omits X-Frame-Options so preview iframe remains functional)
+  app.use((_req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    next();
+  });
+
+  // Never cache API responses containing tokens, PII, or temporary credentials
+  app.use('/api', (_req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    res.setHeader('Pragma', 'no-cache');
+    next();
+  });
+
   app.use(express.json({ limit: '200kb' }));
 
+  // Lightweight health probe (exposes zero sensitive internals)
+  app.get('/api/health', (_req: Request, res: Response) => {
+    res.json({ ok: true });
+  });
+
   // Check whether Admin credentials are configured via Secrets or claimed
+  // Avoid leaking configured admin username or account counts to unauthenticated callers
   app.get('/api/admin/status', (_req: Request, res: Response) => {
     const envCfg = getEnvAdminConfig();
     if (envCfg) {
       res.json({
         configured: true,
         mode: 'env',
-        usernameHint: envCfg.username,
-        employeeAccountCount: employeeAccounts.size,
       });
       return;
     }
@@ -339,8 +559,6 @@ async function startServer() {
       res.json({
         configured: true,
         mode: 'claimed',
-        usernameHint: claimedAdmin.username,
-        employeeAccountCount: employeeAccounts.size,
       });
       return;
     }
@@ -348,7 +566,6 @@ async function startServer() {
       configured: false,
       mode: 'unclaimed',
       usernameHint: 'chhengsear',
-      employeeAccountCount: employeeAccounts.size,
     });
   });
 
@@ -394,6 +611,7 @@ async function startServer() {
       salt,
       hashHex,
     };
+    persistServerStore();
 
     const profile = buildAdminProfile(normalizedUsername);
     const token = signSessionToken(normalizedUsername, 'admin', profile.id);
@@ -451,13 +669,14 @@ async function startServer() {
         (acc.email && timingSafeCompareStrings(rawIdentifier, acc.email.toLowerCase()));
 
       if (idMatches) {
-        if (acc.status !== 'active') {
-          res.status(403).json({
-            error: 'គណនីបុគ្គលិកនេះត្រូវបានផ្អាកជាបណ្តោះអាសន្ន។ សូមទាក់ទងផ្នែក HR។',
-          });
-          return;
-        }
+        // Verify password BEFORE revealing disabled status to prevent unauthenticated account enumeration
         if (verifyScryptPassword(rawPassword, acc.salt, acc.hashHex)) {
+          if (acc.status !== 'active') {
+            res.status(403).json({
+              error: 'គណនីបុគ្គលិកនេះត្រូវបានផ្អាកជាបណ្តោះអាសន្ន។ សូមទាក់ទងផ្នែក HR។',
+            });
+            return;
+          }
           const safeEmp = toSafeEmployeeAccount(acc);
           const token = signSessionToken(acc.username, 'employee', acc.id);
           res.json({
@@ -590,6 +809,14 @@ async function startServer() {
 
   // Update own avatar for any authenticated server user (Admin or Employee)
   app.patch('/api/auth/me/avatar', (req: Request, res: Response) => {
+    const clientIp = req.ip || 'unknown';
+    if (!checkRateLimit(`profile:${clientIp}`, 60)) {
+      res.status(429).json({
+        error: 'ការស្នើសុំច្រើនដងពេក។ សូមរង់ចាំបន្តិចរួចសាកល្បងម្តងទៀត។',
+      });
+      return;
+    }
+
     const token = extractBearerToken(req);
     const verified = token ? verifySessionToken(token) : null;
     if (!verified) {
@@ -605,6 +832,7 @@ async function startServer() {
 
     if (verified.role === 'admin') {
       adminAvatarUrl = sanitized || undefined;
+      persistServerStore();
       res.json({ avatarUrl: adminAvatarUrl || null });
       return;
     }
@@ -615,11 +843,20 @@ async function startServer() {
       return;
     }
     emp.avatarUrl = sanitized || undefined;
+    persistServerStore();
     res.json({ avatarUrl: emp.avatarUrl || null });
   });
 
   // Update own profile for any authenticated server user (Admin or Employee)
   app.patch('/api/auth/me/profile', (req: Request, res: Response) => {
+    const clientIp = req.ip || 'unknown';
+    if (!checkRateLimit(`profile:${clientIp}`, 60)) {
+      res.status(429).json({
+        error: 'ការស្នើសុំច្រើនដងពេក។ សូមរង់ចាំបន្តិចរួចសាកល្បងម្តងទៀត។',
+      });
+      return;
+    }
+
     const token = extractBearerToken(req);
     const verified = token ? verifySessionToken(token) : null;
     if (!verified) {
@@ -657,6 +894,7 @@ async function startServer() {
         phone: rawPhone ? rawPhone.slice(0, 40) : adminProfileOverrides.phone,
         email: rawEmail || adminProfileOverrides.email,
       };
+      persistServerStore();
       res.json({ profile: buildAdminProfile(verified.sub) });
       return;
     }
@@ -669,14 +907,16 @@ async function startServer() {
     emp.name = rawName;
     if (rawRole) emp.role = rawRole.slice(0, 100);
     if (rawPhone) emp.phone = rawPhone.slice(0, 40);
+    persistServerStore();
     res.json({ account: toSafeEmployeeAccount(emp) });
   });
 
-  // Revoke Bearer token on logout
+  // Revoke Bearer token JTI on logout (bounded memory; expires automatically with token TTL)
   const handleLogout = (req: Request, res: Response) => {
     const token = extractBearerToken(req);
-    if (token) {
-      revokedTokens.add(token);
+    const verified = token ? verifySessionToken(token) : null;
+    if (verified) {
+      revokedTokenJtis.set(verified.jti, verified.exp);
     }
     res.json({ ok: true });
   };
@@ -784,6 +1024,7 @@ async function startServer() {
 
     employeeAccounts.set(id, record);
     revokedAccountIds.delete(id);
+    persistServerStore();
 
     res.status(201).json({ account: toSafeEmployeeAccount(record) });
   });
@@ -929,6 +1170,7 @@ async function startServer() {
       return;
     }
 
+    persistServerStore();
     res.json({
       account: result.account,
       username: result.username,
@@ -994,12 +1236,17 @@ async function startServer() {
         return;
       }
 
+      persistServerStore();
       res.json({ credentials });
     }
   );
 
   app.patch('/api/accounts/:id/avatar', requireAdminAuth, (req: Request, res: Response) => {
     const id = typeof req.params.id === 'string' ? req.params.id : '';
+    if (!ACCOUNT_ID_PATTERN.test(id)) {
+      res.status(400).json({ error: 'លេខសម្គាល់គណនីមិនត្រឹមត្រូវទេ។' });
+      return;
+    }
     const acc = employeeAccounts.get(id);
     if (!acc) {
       res.status(404).json({ error: 'រកមិនឃើញគណនីបុគ្គលិកនេះទេ។' });
@@ -1013,11 +1260,16 @@ async function startServer() {
     }
 
     acc.avatarUrl = sanitized || undefined;
+    persistServerStore();
     res.json({ account: toSafeEmployeeAccount(acc) });
   });
 
   app.patch('/api/accounts/:id', requireAdminAuth, (req: Request, res: Response) => {
     const id = typeof req.params.id === 'string' ? req.params.id : '';
+    if (!ACCOUNT_ID_PATTERN.test(id)) {
+      res.status(400).json({ error: 'លេខសម្គាល់គណនីមិនត្រឹមត្រូវទេ។' });
+      return;
+    }
     const acc = employeeAccounts.get(id);
     if (!acc) {
       res.status(404).json({ error: 'រកមិនឃើញគណនីបុគ្គលិកនេះទេ។' });
@@ -1061,11 +1313,16 @@ async function startServer() {
     if (rawPhone) acc.phone = rawPhone.slice(0, 40);
     if (rawEmail) acc.email = rawEmail;
 
+    persistServerStore();
     res.json({ account: toSafeEmployeeAccount(acc) });
   });
 
   app.patch('/api/accounts/:id/status', requireAdminAuth, (req: Request, res: Response) => {
     const id = typeof req.params.id === 'string' ? req.params.id : '';
+    if (!ACCOUNT_ID_PATTERN.test(id)) {
+      res.status(400).json({ error: 'លេខសម្គាល់គណនីមិនត្រឹមត្រូវទេ។' });
+      return;
+    }
     const acc = employeeAccounts.get(id);
     if (!acc) {
       res.status(404).json({ error: 'រកមិនឃើញគណនីបុគ្គលិកនេះទេ។' });
@@ -1085,18 +1342,53 @@ async function startServer() {
       revokedAccountIds.delete(id);
     }
 
+    persistServerStore();
     res.json({ account: toSafeEmployeeAccount(acc) });
   });
 
   app.delete('/api/accounts/:id', requireAdminAuth, (req: Request, res: Response) => {
     const id = typeof req.params.id === 'string' ? req.params.id : '';
+    if (!ACCOUNT_ID_PATTERN.test(id)) {
+      res.status(400).json({ error: 'លេខសម្គាល់គណនីមិនត្រឹមត្រូវទេ។' });
+      return;
+    }
     if (!employeeAccounts.has(id)) {
       res.status(404).json({ error: 'រកមិនឃើញគណនីបុគ្គលិកនេះទេ។' });
       return;
     }
     employeeAccounts.delete(id);
     revokedAccountIds.add(id);
+    persistServerStore();
     res.json({ ok: true });
+  });
+
+  // Clean JSON 404 for unknown API endpoints
+  app.use('/api', (_req: Request, res: Response) => {
+    res.status(404).json({ error: 'រកមិនឃើញសេវាកម្ម API នេះទេ។' });
+  });
+
+  // Clean JSON error handler for malformed JSON / oversized payloads (no stack trace leaks)
+  app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
+    if (!req.path.startsWith('/api')) {
+      next(err);
+      return;
+    }
+    const status =
+      typeof err === 'object' &&
+      err !== null &&
+      'status' in err &&
+      typeof (err as { status?: unknown }).status === 'number'
+        ? (err as { status: number }).status
+        : 500;
+    if (status === 400) {
+      res.status(400).json({ error: 'ទម្រង់ទិន្នន័យ JSON មិនត្រឹមត្រូវទេ។' });
+      return;
+    }
+    if (status === 413) {
+      res.status(413).json({ error: 'ទំហំទិន្នន័យធំពេកលើសដែនកំណត់។' });
+      return;
+    }
+    res.status(500).json({ error: 'មានបញ្ហាបច្ចេកទេសនៅម៉ាស៊ីនមេ។ សូមព្យាយាមម្តងទៀត។' });
   });
 
   // Mount Vite middleware in development, or serve built dist in production

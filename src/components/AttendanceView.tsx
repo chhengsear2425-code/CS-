@@ -185,7 +185,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
 
             <div className="flex flex-wrap items-baseline gap-4">
               <div
-                className="text-4xl sm:text-5xl font-semibold tracking-tight text-[#c0ff00] border-[#95e30c] font-mono tabular-nums"
+                className="text-4xl sm:text-5xl font-semibold tracking-tight text-slate-900 font-mono tabular-nums"
                 aria-live="off"
               >
                 {formattedTime}

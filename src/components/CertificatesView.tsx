@@ -166,24 +166,36 @@ async function downloadCertificatePng(cert: CertificateRecord): Promise<void> {
     ctx.stroke();
   }
 
-  // CS Brand Badge at top center
-  const badgeSize = 72;
-  const bx = width / 2 - badgeSize / 2;
-  const by = 104;
-  ctx.fillStyle = '#2563EB';
-  ctx.beginPath();
-  ctx.roundRect(bx, by, badgeSize, badgeSize, 16);
-  ctx.fill();
+  // Brand Logo at top center
+  const logoDrawn = await new Promise<boolean>((resolve) => {
+    const logoImg = new Image();
+    logoImg.crossOrigin = 'anonymous';
+    logoImg.onload = () => {
+      const targetHeight = 200;
+      const ratio = logoImg.naturalWidth > 0 ? logoImg.naturalWidth / logoImg.naturalHeight : 1.2;
+      const targetWidth = targetHeight * ratio;
+      ctx.drawImage(logoImg, width / 2 - targetWidth / 2, 42, targetWidth, targetHeight);
+      resolve(true);
+    };
+    logoImg.onerror = () => resolve(false);
+    logoImg.src = '/assets/aistudio/Logo___.______74f9758e.png';
+  });
 
-  ctx.fillStyle = '#FFFFFF';
-  ctx.font = '800 36px system-ui, -apple-system, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('CS', width / 2, by + badgeSize / 2 + 2);
+  if (!logoDrawn) {
+    const badgeSize = 72;
+    const bx = width / 2 - badgeSize / 2;
+    const by = 104;
+    ctx.fillStyle = '#2563EB';
+    ctx.beginPath();
+    ctx.roundRect(bx, by, badgeSize, badgeSize, 16);
+    ctx.fill();
+  }
 
   // Organization Name
   ctx.fillStyle = '#1E293B';
   ctx.font = `700 24px ${fontSans}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
   ctx.fillText('កម្មវិធី គ្រប់គ្រងបុគ្គលិក', width / 2, 210);
 
   // Gold horizontal divider
@@ -194,42 +206,40 @@ async function downloadCertificatePng(cert: CertificateRecord): Promise<void> {
   ctx.lineTo(width / 2 + 140, 240);
   ctx.stroke();
 
-  // Main Certificate Heading
+  // Main Certificate Heading (Left-aligned)
+  const headingLeftX = 128;
+  ctx.textAlign = 'left';
   ctx.fillStyle = '#0F172A';
   ctx.font = `700 52px ${fontSans}`;
-  ctx.fillText('វិញ្ញាបនបត្រ', width / 2, 306);
+  ctx.fillText('វិញ្ញាបនបត្រ', headingLeftX, 306);
 
   ctx.fillStyle = '#9A6E26';
   ctx.font = '600 18px system-ui, -apple-system, sans-serif';
-  ctx.fillText('CERTIFICATE OF ACHIEVEMENT', width / 2, 352);
+  ctx.fillText('CERTIFICATE OF ACHIEVEMENT', headingLeftX, 352);
 
   // Category label
   ctx.fillStyle = '#1D4ED8';
   ctx.font = `600 24px ${fontSans}`;
-  ctx.fillText(cert.category, width / 2, 405);
+  ctx.fillText(cert.category, headingLeftX, 405);
 
-  // Presented to
-  ctx.fillStyle = '#475569';
-  ctx.font = `400 22px ${fontSans}`;
-  ctx.fillText('សូមប្រគល់ជូនដោយក្តីគោរពដល់', width / 2, 464);
-
-  // Recipient Name
+  // Recipient Name (Centered)
+  ctx.textAlign = 'center';
   ctx.fillStyle = '#0F172A';
   ctx.font = `700 58px ${fontSans}`;
-  ctx.fillText(cert.recipientName, width / 2, 536);
+  ctx.fillText(cert.recipientName, width / 2, 516);
 
   // Name underline
   ctx.strokeStyle = '#CBD5E1';
   ctx.lineWidth = 1.5;
   ctx.beginPath();
-  ctx.moveTo(width / 2 - 260, 578);
-  ctx.lineTo(width / 2 + 260, 578);
+  ctx.moveTo(width / 2 - 260, 558);
+  ctx.lineTo(width / 2 + 260, 558);
   ctx.stroke();
 
   // Role & Department
   ctx.fillStyle = '#475569';
   ctx.font = `500 22px ${fontSans}`;
-  ctx.fillText(`${cert.recipientRole} · ${cert.department}`, width / 2, 616);
+  ctx.fillText(`${cert.recipientRole} · ${cert.department}`, width / 2, 598);
 
   // Achievement / Course Title
   ctx.fillStyle = '#0F172A';
@@ -945,26 +955,13 @@ export const CertificatesView: React.FC<CertificatesViewProps> = ({
 
                     {/* Brand Crest */}
                     <div className="flex flex-col items-center gap-2">
-                      <span className="w-12 h-12 rounded-xl bg-[#2563EB] flex items-center justify-center shadow-xs">
-                        <svg
-                          viewBox="0 0 32 32"
-                          className="w-9 h-9 text-white"
-                          aria-hidden="true"
-                        >
-                          <text
-                            x="16"
-                            y="22.5"
-                            textAnchor="middle"
-                            fill="currentColor"
-                            fontFamily="system-ui, -apple-system, sans-serif"
-                            fontWeight="800"
-                            fontSize="19"
-                            letterSpacing="-0.5"
-                          >
-                            CS
-                          </text>
-                        </svg>
-                      </span>
+                      <div className="h-16 flex items-center justify-center overflow-hidden">
+                        <img
+                          src="/assets/aistudio/Logo___.______74f9758e.png"
+                          alt="សាកលវិទ្យាល័យភូមិន្ទភ្នំពេញ - អប់រំពេញមួយជីវិត"
+                          className="h-28 w-auto max-w-none object-contain"
+                        />
+                      </div>
                       <p className="text-sm font-bold tracking-wide cert-ink-primary">
                         កម្មវិធី គ្រប់គ្រងបុគ្គលិក
                       </p>
@@ -972,7 +969,7 @@ export const CertificatesView: React.FC<CertificatesViewProps> = ({
                     </div>
 
                     {/* Certificate Title */}
-                    <div className="space-y-1">
+                    <div className="space-y-1 text-left">
                       <h2 className="text-3xl sm:text-4xl font-bold cert-ink-primary">
                         វិញ្ញាបនបត្រ
                       </h2>
@@ -986,9 +983,6 @@ export const CertificatesView: React.FC<CertificatesViewProps> = ({
 
                     {/* Recipient */}
                     <div className="space-y-2 py-1">
-                      <p className="text-xs sm:text-sm cert-ink-secondary">
-                        សូមប្រគល់ជូនដោយក្តីគោរពដល់
-                      </p>
                       <p className="text-2xl sm:text-4xl font-bold cert-ink-primary pb-2 border-b border-slate-300/80 max-w-md mx-auto">
                         {selectedCert.recipientName}
                       </p>
