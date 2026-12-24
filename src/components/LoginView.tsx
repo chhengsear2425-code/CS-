@@ -75,6 +75,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
   // Server password auth state (Admin & Admin-created Employees)
   const [adminStatus, setAdminStatus] = useState<AdminStatusResponse | null>(null);
+  const [serverUnavailable, setServerUnavailable] = useState(false);
   const [accountUsername, setAccountUsername] = useState('');
   const [accountPassword, setAccountPassword] = useState('');
   const [showAccountPassword, setShowAccountPassword] = useState(false);
@@ -86,17 +87,25 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
   useEffect(() => {
     let active = true;
-    fetch('/api/admin/status')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: AdminStatusResponse | null) => {
+    fetch('/api/admin/status', { headers: { Accept: 'application/json' } })
+      .then(async (res) => {
+        const contentType = res.headers.get('content-type') || '';
+        if (!res.ok || !contentType.includes('application/json')) {
+          throw new Error('AUTH_SERVER_UNAVAILABLE');
+        }
+        return (await res.json()) as AdminStatusResponse;
+      })
+      .then((data) => {
         if (!active || !data) return;
+        setServerUnavailable(false);
         setAdminStatus(data);
         if (!data.configured && data.usernameHint) {
           setAccountUsername(data.usernameHint);
         }
       })
       .catch(() => {
-        // Fallback status if server is still booting
+        if (!active) return;
+        setServerUnavailable(true);
       });
     return () => {
       active = false;
@@ -124,12 +133,24 @@ export const LoginView: React.FC<LoginViewProps> = ({
       const endpoint = isSetupMode ? '/api/admin/setup' : '/api/auth/login';
       const response = await fetch(endpoint, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
         body: JSON.stringify({
           username: trimmedUser,
           password: accountPassword,
         }),
       });
+
+      const contentType = response.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        setServerUnavailable(true);
+        setLocalError(
+          'ម៉ាស៊ីនមេផ្ទៀងផ្ទាត់គណនី (Backend API) មិនកំពុងដំណើរការនៅលើ Host នេះទេ។ សូមប្រើផ្ទាំង «ចូលប្រើ Gmail» ឬដំឡើងកម្មវិធីលើម៉ាស៊ីនមេ Node.js (Cloud Run / Publish)។'
+        );
+        return;
+      }
 
       const data = (await response.json()) as Partial<ServerAuthPayload> & {
         admin?: ServerAuthPayload['user'];
@@ -145,6 +166,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
         return;
       }
 
+      setServerUnavailable(false);
       setAccountPassword('');
       onServerAuthenticated({
         token: data.token,
@@ -152,7 +174,10 @@ export const LoginView: React.FC<LoginViewProps> = ({
         user: resolvedUser,
       });
     } catch {
-      setLocalError('មិនអាចភ្ជាប់ទៅម៉ាស៊ីនមេផ្ទៀងផ្ទាត់គណនីបានទេ។');
+      setServerUnavailable(true);
+      setLocalError(
+        'មិនអាចភ្ជាប់ទៅម៉ាស៊ីនមេផ្ទៀងផ្ទាត់គណនីបានទេ។ ប្រសិនបើដំឡើងលើ Static Host (ដូចជា Netlify) សូមចូលប្រើតាមរយៈផ្ទាំង «ចូលប្រើ Gmail» វិញ។'
+      );
     } finally {
       setAccountSubmitting(false);
     }
@@ -316,6 +341,28 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
             {authTab === 'account' ? (
               <div className="space-y-4">
+                {serverUnavailable && (
+                  <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-2 leading-relaxed">
+                    <p className="font-semibold">
+                      គេហទំព័រនេះកំពុងដំណើរការដោយគ្មានម៉ាស៊ីនមេ Backend (/api)
+                    </p>
+                    <p className="text-amber-800">
+                      ការចូលដោយ Username/Password ត្រូវការម៉ាស៊ីនមេ Node.js (ដូចជា AI Studio Publish / Cloud Run)។ អ្នកអាចចូលប្រើប្រាស់ដោយប្រើ Gmail ជំនួសវិញបានភ្លាមៗ៖
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuthTab('gmail');
+                        setLocalError('');
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-900 text-white font-semibold hover:bg-amber-800 transition-colors"
+                    >
+                      ប្តូរទៅចូលប្រើ Gmail
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+
                 <div>
                   <h2 className="text-xl font-bold text-slate-900">
                     {isFirstRunAdminSetup
