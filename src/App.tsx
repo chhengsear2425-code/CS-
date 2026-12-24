@@ -548,6 +548,11 @@ export default function App() {
         setAuthError('អ្នកបានបិទផ្ទាំងជ្រើសរើសគណនី Google។ សូមចុចម្តងទៀតដើម្បីបន្ត។');
       } else if (code === 'auth/popup-blocked') {
         setAuthError('កម្មវិធីរុករកបានបិទ Popup។ សូមអនុញ្ញាត Popup រួចព្យាយាមម្តងទៀត។');
+      } else if (code === 'auth/unauthorized-domain') {
+        const host = window.location.hostname || 'domain នេះ';
+        setAuthError(
+          `Domain «${host}» មិនទាន់ត្រូវបានអនុញ្ញាតក្នុង Firebase ទេ។ សូមចូល Firebase Console → Authentication → Settings → Authorized domains ហើយបន្ថែម «${host}»។`
+        );
       } else {
         setAuthError('មិនអាចភ្ជាប់ជាមួយ Google បានទេ។ សូមពិនិត្យអ៊ីនធឺណិត រួចសាកល្បងម្តងទៀត។');
       }

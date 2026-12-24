@@ -106,6 +106,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
       .catch(() => {
         if (!active) return;
         setServerUnavailable(true);
+        setAuthTab('gmail');
       });
     return () => {
       active = false;
