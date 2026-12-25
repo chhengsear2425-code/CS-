@@ -470,6 +470,24 @@ export default function App() {
         setIsAdmin(adminFlag);
         setCurrentUser(resolvedProfile);
 
+        // Also obtain a server session token so shared work reports sync across devices
+        try {
+          const idToken = await user.getIdToken();
+          const sessionRes = await fetch('/api/auth/firebase-session', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ idToken }),
+          });
+          if (sessionRes.ok) {
+            const sessionData = (await sessionRes.json()) as { token?: string };
+            if (sessionData.token) {
+              setServerSessionToken(sessionData.token);
+            }
+          }
+        } catch {
+          // Non-fatal: continue with Firebase session
+        }
+
         const cloudData = await loadWorkspaceData(user.uid, adminFlag);
         setStaff(mergeById([resolvedProfile, ...cloudData.users], INITIAL_STAFF));
         setAttendance(mergeById(cloudData.attendance, INITIAL_ATTENDANCE));
@@ -519,6 +537,30 @@ export default function App() {
 
     return () => unsubscribe();
   }, []);
+
+  // Sync shared employee work reports from server when authenticated or viewing work-reports
+  useEffect(() => {
+    if (!serverSessionToken) return;
+    let cancelled = false;
+    fetch('/api/work-reports', {
+      headers: { Authorization: `Bearer ${serverSessionToken}` },
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { reports?: EmployeeWorkReport[] } | null) => {
+        if (cancelled || !data || !Array.isArray(data.reports)) return;
+        setWorkReports((prev) => {
+          const merged = mergeById(data.reports!, prev);
+          saveWorkReports(merged);
+          return merged;
+        });
+      })
+      .catch(() => {
+        // Keep local cache when offline
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [serverSessionToken, activeTab]);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -1270,9 +1312,47 @@ export default function App() {
     showToast(`បានធ្វើបច្ចុប្បន្នភាពប្រវត្តិរូបរបស់ ${updates.name} ដោយជោគជ័យ។`);
   };
 
-  const handleSubmitWorkReport = (
+  const handleSubmitWorkReport = async (
     draft: Omit<EmployeeWorkReport, 'id' | 'reportCode' | 'submittedAt' | 'status'>
-  ): EmployeeWorkReport => {
+  ): Promise<EmployeeWorkReport> => {
+    if (serverSessionToken) {
+      try {
+        const res = await fetch('/api/work-reports', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${serverSessionToken}`,
+          },
+          body: JSON.stringify(draft),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          report?: EmployeeWorkReport;
+          error?: string;
+        };
+        if (res.ok && data.report) {
+          const created = data.report;
+          setWorkReports((prev) => {
+            const next = mergeById([created], prev);
+            saveWorkReports(next);
+            return next;
+          });
+          pushActivity({
+            title: `${created.authorName} បានផ្ញើ${created.reportType} «${created.title}»`,
+            subtitle: `${created.department} → ${created.recipientManager}`,
+            category: 'kpi',
+            targetTab: 'work-reports',
+          });
+          showToast(`បានផ្ញើរបាយការណ៍ ${created.reportCode} ជូនថ្នាក់លើដោយជោគជ័យ!`);
+          return created;
+        }
+        if (data.error) {
+          showToast(data.error);
+        }
+      } catch {
+        // Fall back to local persistence if offline
+      }
+    }
+
     const now = new Date();
     const hhmm = now.toLocaleTimeString('en-GB', {
       hour: '2-digit',
@@ -1335,6 +1415,29 @@ export default function App() {
       return next;
     });
 
+    if (serverSessionToken && id.startsWith('wr_')) {
+      void fetch(`/api/work-reports/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${serverSessionToken}`,
+        },
+        body: JSON.stringify(draft),
+      })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data: { report?: EmployeeWorkReport } | null) => {
+          if (!data?.report) return;
+          setWorkReports((prev) => {
+            const next = prev.map((r) => (r.id === id ? data.report! : r));
+            saveWorkReports(next);
+            return next;
+          });
+        })
+        .catch(() => {
+          // Keep optimistic local state
+        });
+    }
+
     if (updatedReport) {
       pushActivity({
         title: `${updatedReport.authorName} បានកែសម្រួល និងផ្ញើរបាយការណ៍ «${updatedReport.title}» ឡើងវិញ`,
@@ -1373,6 +1476,29 @@ export default function App() {
       return next;
     });
 
+    if (serverSessionToken && id.startsWith('wr_')) {
+      void fetch(`/api/work-reports/${encodeURIComponent(id)}/review`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${serverSessionToken}`,
+        },
+        body: JSON.stringify({ status, feedback }),
+      })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data: { report?: EmployeeWorkReport } | null) => {
+          if (!data?.report) return;
+          setWorkReports((prev) => {
+            const next = prev.map((r) => (r.id === id ? data.report! : r));
+            saveWorkReports(next);
+            return next;
+          });
+        })
+        .catch(() => {
+          // Keep optimistic local state
+        });
+    }
+
     if (targetReport) {
       const reviewerLabel = isOwnerRole && !isHrRole ? 'Owner' : 'ផ្នែក HR';
       pushActivity({
@@ -1391,6 +1517,14 @@ export default function App() {
     const target = workReports.find((r) => r.id === id);
     if (target?.attachmentFileId) {
       void deleteUploadedFileBlob(target.attachmentFileId);
+    }
+    if (serverSessionToken && id.startsWith('wr_')) {
+      void fetch(`/api/work-reports/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${serverSessionToken}` },
+      }).catch(() => {
+        // Ignore network errors
+      });
     }
     setWorkReports((prev) => {
       const next = prev.filter((r) => r.id !== id);

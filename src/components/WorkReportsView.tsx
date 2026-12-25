@@ -56,7 +56,7 @@ interface WorkReportsViewProps {
       EmployeeWorkReport,
       'id' | 'reportCode' | 'submittedAt' | 'status'
     >
-  ) => EmployeeWorkReport;
+  ) => Promise<EmployeeWorkReport> | EmployeeWorkReport;
   onUpdateReport?: (
     id: string,
     draft: Omit<
@@ -505,7 +505,7 @@ export const WorkReportsView: React.FC<WorkReportsViewProps> = ({
     openAndFocusComposer();
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError('');
 
@@ -546,7 +546,7 @@ export const WorkReportsView: React.FC<WorkReportsViewProps> = ({
       return;
     }
 
-    const created = onSubmitReport(payload);
+    const created = await onSubmitReport(payload);
     removeSavedDraft(currentUser.id);
     resetComposerForm();
     if (canReviewAllReports) {
@@ -833,7 +833,7 @@ export const WorkReportsView: React.FC<WorkReportsViewProps> = ({
             </div>
           </div>
 
-          <form onSubmit={handleSubmit} className="p-6 space-y-4">
+          <form onSubmit={(e) => void handleSubmit(e)} className="p-6 space-y-4">
             {formError && (
               <div
                 role="alert"
