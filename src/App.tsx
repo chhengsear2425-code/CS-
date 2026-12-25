@@ -144,9 +144,9 @@ const NAV_ITEMS: {
   },
   {
     id: 'work-reports',
-    label: 'របាយការណ៍ជូនថ្នាក់លើ',
-    pageTitle: 'របាយការណ៍ និងអាប់ឡូតឯកសារជូន HR',
-    subtitle: 'បុគ្គលិកផ្ញើរបាយការណ៍ការងារ ឬអាប់ឡូតឯកសារផ្សេងៗ ដោយមានផ្នែក HR ជាអ្នកពិនិត្យ និងផ្ទៀងផ្ទាត់',
+    label: 'សរសេររបាយការណ៍',
+    pageTitle: 'កន្លែងសរសេរ និងផ្ញើរបាយការណ៍ការងារ',
+    subtitle: 'បុគ្គលិកសរសេររបាយការណ៍ប្រចាំថ្ងៃ សប្តាហ៍ ខែ ឬអាប់ឡូតឯកសារជូនផ្នែក HR និងថ្នាក់លើពិនិត្យ',
     icon: Send,
   },
   {
@@ -1305,6 +1305,49 @@ export default function App() {
     return created;
   };
 
+  const handleUpdateWorkReport = (
+    id: string,
+    draft: Omit<
+      EmployeeWorkReport,
+      'id' | 'reportCode' | 'submittedAt' | 'status'
+    >
+  ) => {
+    const now = new Date();
+    const hhmm = now.toLocaleTimeString('en-GB', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    });
+    let updatedReport: EmployeeWorkReport | undefined;
+
+    setWorkReports((prev) => {
+      const next = prev.map((r) => {
+        if (r.id !== id) return r;
+        updatedReport = {
+          ...r,
+          ...draft,
+          submittedAt: `កែសម្រួលថ្ងៃនេះ · ${hhmm}`,
+          status: 'កំពុងរង់ចាំពិនិត្យ',
+        };
+        return updatedReport;
+      });
+      saveWorkReports(next);
+      return next;
+    });
+
+    if (updatedReport) {
+      pushActivity({
+        title: `${updatedReport.authorName} បានកែសម្រួល និងផ្ញើរបាយការណ៍ «${updatedReport.title}» ឡើងវិញ`,
+        subtitle: `${updatedReport.department} → ${updatedReport.recipientManager}`,
+        category: 'kpi',
+        targetTab: 'work-reports',
+      });
+      showToast(
+        `បានកែសម្រួល និងផ្ញើរបាយការណ៍ ${updatedReport.reportCode} ឡើងវិញដោយជោគជ័យ!`
+      );
+    }
+  };
+
   const handleReviewWorkReport = (
     id: string,
     status: WorkReportStatus,
@@ -2029,7 +2072,7 @@ export default function App() {
                   }`}
                 >
                   <Send className="w-4 h-4 shrink-0" />
-                  <span>របាយការណ៍ការងារជូន HR</span>
+                  <span>សរសេររបាយការណ៍ការងារ</span>
                 </button>
                 <button
                   type="button"
@@ -2053,6 +2096,7 @@ export default function App() {
                   isOwner={isOwnerRole}
                   canReviewAllReports={canViewAndReviewAllSubmissions}
                   onSubmitReport={handleSubmitWorkReport}
+                  onUpdateReport={handleUpdateWorkReport}
                   onReviewReport={handleReviewWorkReport}
                   onDeleteReport={handleDeleteWorkReport}
                   openSubmitModalSignal={workReportModalSignal}
