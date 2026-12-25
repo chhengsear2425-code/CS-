@@ -392,7 +392,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 className="flex items-center gap-2.5 px-3.5 py-2.5 text-xs font-medium text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg transition-colors whitespace-nowrap"
               >
                 <Send className="w-4 h-4 text-emerald-600 shrink-0" />
-                <span className="truncate">ផ្ញើរបាយការណ៍ជូនថ្នាក់លើ</span>
+                <span className="truncate">សរសេររបាយការណ៍ការងារ</span>
               </button>
               <button
                 type="button"

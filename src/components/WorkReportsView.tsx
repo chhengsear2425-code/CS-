@@ -2,17 +2,21 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
+  ChevronUp,
   Clock,
   Download,
   Eye,
   FileText,
+  ListPlus,
   MessageSquare,
   Paperclip,
-  Plus,
+  PenLine,
   Printer,
   RotateCcw,
+  Save,
   Search,
   Send,
+  Sparkles,
   Trash2,
   Upload,
   X,
@@ -52,7 +56,14 @@ interface WorkReportsViewProps {
       EmployeeWorkReport,
       'id' | 'reportCode' | 'submittedAt' | 'status'
     >
-  ) => EmployeeWorkReport;
+  ) => Promise<EmployeeWorkReport> | EmployeeWorkReport;
+  onUpdateReport?: (
+    id: string,
+    draft: Omit<
+      EmployeeWorkReport,
+      'id' | 'reportCode' | 'submittedAt' | 'status'
+    >
+  ) => void;
   onReviewReport: (
     id: string,
     status: WorkReportStatus,
@@ -61,6 +72,108 @@ interface WorkReportsViewProps {
   onDeleteReport: (id: string) => void;
   openSubmitModalSignal?: number;
   searchQuery: string;
+}
+
+interface WorkReportDraftStorage {
+  reportType: WorkReportType;
+  priority: WorkReportPriority;
+  recipientManager: string;
+  reportDate: string;
+  title: string;
+  completedTasks: string;
+  challenges: string;
+  nextPlan: string;
+  savedAt: string;
+}
+
+const WORK_REPORT_TEMPLATES: Record<
+  WorkReportType,
+  {
+    label: string;
+    titleSample: string;
+    completedTasks: string;
+    challenges: string;
+    nextPlan: string;
+  }
+> = {
+  'របាយការណ៍ប្រចាំថ្ងៃ': {
+    label: 'គំរូប្រចាំថ្ងៃ',
+    titleSample: 'របាយការណ៍ការងារប្រចាំថ្ងៃ',
+    completedTasks:
+      '- ការងារទី ១៖ \n- ការងារទី ២៖ \n- ការងារសម្រេចបន្ថែម៖ ',
+    challenges: '- បញ្ហាប្រឈម ឬចំណុចត្រូវការជំនួយ៖ ',
+    nextPlan: '- ផែនការការងារថ្ងៃស្អែក៖ ',
+  },
+  'របាយការណ៍ប្រចាំសប្តាហ៍': {
+    label: 'គំរូប្រចាំសប្តាហ៍',
+    titleSample: 'សង្ខេបលទ្ធផលការងារប្រចាំសប្តាហ៍',
+    completedTasks:
+      '- សមិទ្ធផលសំខាន់ៗប្រចាំសប្តាហ៍៖ \n- លទ្ធផល KPI / តួលេខសម្រេចបាន៖ \n- កិច្ចប្រជុំ និងការសម្របសម្រួល៖ ',
+    challenges: '- ឧបសគ្គ និងសំណូមពរជូនថ្នាក់លើ៖ ',
+    nextPlan: '- គោលដៅអនុវត្តសម្រាប់សប្តាហ៍បន្ទាប់៖ ',
+  },
+  'របាយការណ៍ប្រចាំខែ': {
+    label: 'គំរូប្រចាំខែ',
+    titleSample: 'របាយការណ៍បូកសរុបការងារប្រចាំខែ',
+    completedTasks:
+      '- សរុបលទ្ធផលការងារ និងគម្រោងសម្រេចបានក្នុងខែ៖ \n- ការប្រៀបធៀបលទ្ធផលធៀបនឹងគោលដៅ៖ \n- ចំណុចខ្លាំង និងបទពិសោធន៍ទទួលបាន៖ ',
+    challenges: '- បញ្ហាប្រឈម និងដំណោះស្រាយស្នើសុំ៖ ',
+    nextPlan: '- ផែនការយុទ្ធសាស្ត្រសម្រាប់ខែថ្មី៖ ',
+  },
+  'របាយការណ៍បន្ទាន់ / បញ្ហាការងារ': {
+    label: 'គំរូបញ្ហាបន្ទាន់',
+    titleSample: 'របាយការណ៍បន្ទាន់អំពីបញ្ហាការងារ',
+    completedTasks:
+      '- សង្ខេបហេតុការណ៍ ឬបញ្ហាដែលបានកើតឡើង៖ \n- ផលប៉ះពាល់បច្ចុប្បន្ន៖ \n- វិធានការដោះស្រាយបឋមដែលបានអនុវត្ត៖ ',
+    challenges: '- ជំនួយ ឬការសម្រេចចិត្តបន្ទាន់ដែលត្រូវការពីថ្នាក់លើ៖ ',
+    nextPlan: '- ជំហានតាមដាន និងបង្ការបន្ត៖ ',
+  },
+};
+
+function getDraftStorageKey(userId: string): string {
+  return `hrc_work_report_draft_v1_${userId}`;
+}
+
+function loadSavedDraft(userId: string): WorkReportDraftStorage | null {
+  try {
+    const raw = window.localStorage.getItem(getDraftStorageKey(userId));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<WorkReportDraftStorage>;
+    if (!parsed || typeof parsed !== 'object') return null;
+    return {
+      reportType: parsed.reportType || 'របាយការណ៍ប្រចាំថ្ងៃ',
+      priority: parsed.priority || 'ធម្មតា',
+      recipientManager: parsed.recipientManager || WORK_REPORT_RECIPIENTS[0],
+      reportDate: parsed.reportDate || new Date().toISOString().slice(0, 10),
+      title: typeof parsed.title === 'string' ? parsed.title : '',
+      completedTasks:
+        typeof parsed.completedTasks === 'string' ? parsed.completedTasks : '',
+      challenges: typeof parsed.challenges === 'string' ? parsed.challenges : '',
+      nextPlan: typeof parsed.nextPlan === 'string' ? parsed.nextPlan : '',
+      savedAt: typeof parsed.savedAt === 'string' ? parsed.savedAt : '',
+    };
+  } catch {
+    return null;
+  }
+}
+
+function persistDraft(userId: string, draft: WorkReportDraftStorage): void {
+  try {
+    window.localStorage.setItem(
+      getDraftStorageKey(userId),
+      JSON.stringify(draft)
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function removeSavedDraft(userId: string): void {
+  try {
+    window.localStorage.removeItem(getDraftStorageKey(userId));
+  } catch {
+    // Ignore storage errors
+  }
 }
 
 function compressAttachmentImage(file: File): Promise<string> {
@@ -99,6 +212,7 @@ export const WorkReportsView: React.FC<WorkReportsViewProps> = ({
   isOwner = false,
   canReviewAllReports,
   onSubmitReport,
+  onUpdateReport,
   onReviewReport,
   onDeleteReport,
   openSubmitModalSignal = 0,
@@ -112,20 +226,36 @@ export const WorkReportsView: React.FC<WorkReportsViewProps> = ({
     canReviewAllReports ? 'all' : 'mine'
   );
 
-  // Submit New Report modal state
-  const [isSubmitOpen, setIsSubmitOpen] = useState(false);
-  const [reportType, setReportType] = useState<WorkReportType>('របាយការណ៍ប្រចាំថ្ងៃ');
-  const [priority, setPriority] = useState<WorkReportPriority>('ធម្មតា');
+  // Inline Employee Report Writer state (always open by default for staff, toggleable for all)
+  const initialDraft = useMemo(
+    () => loadSavedDraft(currentUser.id),
+    [currentUser.id]
+  );
+  const [isComposerOpen, setIsComposerOpen] = useState<boolean>(
+    () => !canReviewAllReports || Boolean(initialDraft?.title || initialDraft?.completedTasks)
+  );
+  const [editingReportId, setEditingReportId] = useState<string | null>(null);
+  const [reportType, setReportType] = useState<WorkReportType>(
+    initialDraft?.reportType || 'របាយការណ៍ប្រចាំថ្ងៃ'
+  );
+  const [priority, setPriority] = useState<WorkReportPriority>(
+    initialDraft?.priority || 'ធម្មតា'
+  );
   const [recipientManager, setRecipientManager] = useState<string>(
-    WORK_REPORT_RECIPIENTS[0]
+    initialDraft?.recipientManager || WORK_REPORT_RECIPIENTS[0]
   );
-  const [reportDate, setReportDate] = useState<string>(() =>
-    new Date().toISOString().slice(0, 10)
+  const [reportDate, setReportDate] = useState<string>(
+    () => initialDraft?.reportDate || new Date().toISOString().slice(0, 10)
   );
-  const [title, setTitle] = useState('');
-  const [completedTasks, setCompletedTasks] = useState('');
-  const [challenges, setChallenges] = useState('');
-  const [nextPlan, setNextPlan] = useState('');
+  const [title, setTitle] = useState(initialDraft?.title || '');
+  const [completedTasks, setCompletedTasks] = useState(
+    initialDraft?.completedTasks || ''
+  );
+  const [challenges, setChallenges] = useState(initialDraft?.challenges || '');
+  const [nextPlan, setNextPlan] = useState(initialDraft?.nextPlan || '');
+  const [draftSavedLabel, setDraftSavedLabel] = useState<string | null>(
+    initialDraft?.savedAt ? `បានផ្ទុកព្រាង (${initialDraft.savedAt})` : null
+  );
   const [attachmentUrl, setAttachmentUrl] = useState<string | undefined>(undefined);
   const [attachmentName, setAttachmentName] = useState<string | undefined>(undefined);
   const [attachmentMimeType, setAttachmentMimeType] = useState<string | undefined>(undefined);
@@ -138,10 +268,20 @@ export const WorkReportsView: React.FC<WorkReportsViewProps> = ({
   const [feedbackDraft, setFeedbackDraft] = useState('');
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const composerRef = useRef<HTMLElement | null>(null);
+  const titleInputRef = useRef<HTMLInputElement | null>(null);
+
+  const openAndFocusComposer = () => {
+    setIsComposerOpen(true);
+    window.requestAnimationFrame(() => {
+      composerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      titleInputRef.current?.focus();
+    });
+  };
 
   useEffect(() => {
     if (openSubmitModalSignal > 0) {
-      setIsSubmitOpen(true);
+      openAndFocusComposer();
     }
   }, [openSubmitModalSignal]);
 
@@ -152,6 +292,16 @@ export const WorkReportsView: React.FC<WorkReportsViewProps> = ({
     }
     return Array.from(set);
   }, [currentUser.manager]);
+
+  const isOwnReport = (report: EmployeeWorkReport) =>
+    report.authorId === currentUser.id ||
+    report.authorName.trim() === currentUser.name.trim();
+
+  const canEditReport = (report: EmployeeWorkReport) =>
+    Boolean(onUpdateReport) &&
+    isOwnReport(report) &&
+    (report.status === 'កំពុងរង់ចាំពិនិត្យ' ||
+      report.status === 'ត្រូវកែសម្រួលបន្ថែម');
 
   // Privacy scoping: Owner, HR & Admin see all employee & HR reports; regular employees see only their own reports
   const scopedReports = useMemo(() => {
@@ -270,7 +420,92 @@ export const WorkReportsView: React.FC<WorkReportsViewProps> = ({
     }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const resetComposerForm = () => {
+    setEditingReportId(null);
+    setReportType('របាយការណ៍ប្រចាំថ្ងៃ');
+    setPriority('ធម្មតា');
+    setRecipientManager(WORK_REPORT_RECIPIENTS[0]);
+    setReportDate(new Date().toISOString().slice(0, 10));
+    setTitle('');
+    setCompletedTasks('');
+    setChallenges('');
+    setNextPlan('');
+    setAttachmentUrl(undefined);
+    setAttachmentName(undefined);
+    setAttachmentMimeType(undefined);
+    setAttachmentSize(undefined);
+    setAttachmentFileId(undefined);
+    setFormError('');
+    setDraftSavedLabel(null);
+  };
+
+  const handleSaveDraft = () => {
+    const nowLabel = new Date().toLocaleTimeString('en-GB', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    });
+    persistDraft(currentUser.id, {
+      reportType,
+      priority,
+      recipientManager,
+      reportDate,
+      title,
+      completedTasks,
+      challenges,
+      nextPlan,
+      savedAt: nowLabel,
+    });
+    setDraftSavedLabel(`បានរក្សាទុកព្រាងនៅម៉ោង ${nowLabel}`);
+  };
+
+  const handleApplyTemplate = (templateType: WorkReportType) => {
+    const tpl = WORK_REPORT_TEMPLATES[templateType];
+    setReportType(templateType);
+    setFormError('');
+    if (!title.trim()) {
+      setTitle(`${tpl.titleSample} (${reportDate})`);
+    }
+    if (!completedTasks.trim()) {
+      setCompletedTasks(tpl.completedTasks);
+    }
+    if (!challenges.trim()) {
+      setChallenges(tpl.challenges);
+    }
+    if (!nextPlan.trim()) {
+      setNextPlan(tpl.nextPlan);
+    }
+  };
+
+  const handleAppendBullet = () => {
+    setCompletedTasks((prev) => {
+      if (!prev.trim()) return '- ';
+      return prev.endsWith('\n') ? `${prev}- ` : `${prev}\n- `;
+    });
+  };
+
+  const handleEditReport = (report: EmployeeWorkReport) => {
+    setEditingReportId(report.id);
+    setReportType(report.reportType);
+    setPriority(report.priority);
+    setRecipientManager(report.recipientManager);
+    setReportDate(report.reportDate);
+    setTitle(report.title);
+    setCompletedTasks(report.completedTasks);
+    setChallenges(report.challenges || '');
+    setNextPlan(report.nextPlan || '');
+    setAttachmentUrl(report.attachmentUrl);
+    setAttachmentName(report.attachmentName);
+    setAttachmentMimeType(report.attachmentMimeType);
+    setAttachmentSize(report.attachmentSize);
+    setAttachmentFileId(report.attachmentFileId);
+    setFormError('');
+    setDraftSavedLabel(null);
+    setSelectedReportId(null);
+    openAndFocusComposer();
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError('');
 
@@ -279,7 +514,10 @@ export const WorkReportsView: React.FC<WorkReportsViewProps> = ({
       return;
     }
 
-    const created = onSubmitReport({
+    const payload: Omit<
+      EmployeeWorkReport,
+      'id' | 'reportCode' | 'submittedAt' | 'status'
+    > = {
       authorId: currentUser.id,
       authorName: currentUser.name,
       authorRole: currentUser.role,
@@ -297,19 +535,23 @@ export const WorkReportsView: React.FC<WorkReportsViewProps> = ({
       attachmentMimeType,
       attachmentSize,
       attachmentFileId,
-    });
+    };
 
-    setTitle('');
-    setCompletedTasks('');
-    setChallenges('');
-    setNextPlan('');
-    setAttachmentUrl(undefined);
-    setAttachmentName(undefined);
-    setAttachmentMimeType(undefined);
-    setAttachmentSize(undefined);
-    setAttachmentFileId(undefined);
-    setPriority('ធម្មតា');
-    setIsSubmitOpen(false);
+    if (editingReportId && onUpdateReport) {
+      onUpdateReport(editingReportId, payload);
+      resetComposerForm();
+      if (canReviewAllReports) {
+        setIsComposerOpen(false);
+      }
+      return;
+    }
+
+    const created = await onSubmitReport(payload);
+    removeSavedDraft(currentUser.id);
+    resetComposerForm();
+    if (canReviewAllReports) {
+      setIsComposerOpen(false);
+    }
     openReportDetail(created);
   };
 
@@ -393,13 +635,26 @@ export const WorkReportsView: React.FC<WorkReportsViewProps> = ({
           <button
             type="button"
             onClick={() => {
-              setFormError('');
-              setIsSubmitOpen(true);
+              if (isComposerOpen && !editingReportId) {
+                setIsComposerOpen(false);
+              } else {
+                setFormError('');
+                openAndFocusComposer();
+              }
             }}
             className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-[#2563EB] hover:bg-blue-700 rounded-xl transition-colors whitespace-nowrap shrink-0 self-start lg:self-auto"
           >
-            <Plus className="w-4 h-4" />
-            <span>ផ្ញើរបាយការណ៍ថ្មីជូនថ្នាក់លើ</span>
+            {isComposerOpen && !editingReportId ? (
+              <>
+                <ChevronUp className="w-4 h-4" />
+                <span>បង្រួមកន្លែងសរសេរ</span>
+              </>
+            ) : (
+              <>
+                <PenLine className="w-4 h-4" />
+                <span>សរសេររបាយការណ៍ថ្មី</span>
+              </>
+            )}
           </button>
         </div>
 
@@ -523,6 +778,337 @@ export const WorkReportsView: React.FC<WorkReportsViewProps> = ({
         </div>
       </section>
 
+      {/* Inline Employee Report Writing Workspace */}
+      {isComposerOpen && (
+        <section
+          ref={composerRef}
+          aria-labelledby="report-composer-title"
+          className="bg-white border border-blue-200 rounded-2xl shadow-xs overflow-hidden"
+        >
+          <div className="px-6 py-4 bg-gradient-to-r from-blue-50/80 to-slate-50 border-b border-blue-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-[#2563EB] text-white flex items-center justify-center shrink-0">
+                <PenLine className="w-5 h-5" />
+              </div>
+              <div>
+                <h2
+                  id="report-composer-title"
+                  className="text-base font-bold text-slate-900"
+                >
+                  {editingReportId
+                    ? 'កែសម្រួល និងផ្ញើរបាយការណ៍ឡើងវិញ'
+                    : 'កន្លែងបុគ្គលិកសរសេររបាយការណ៍ការងារ'}
+                </h2>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  អ្នកសរសេរ៖ <strong className="font-semibold">{currentUser.name}</strong> ·{' '}
+                  {currentUser.role} ({currentUser.department})
+                  {draftSavedLabel && (
+                    <span className="ml-2 text-emerald-700 font-medium">
+                      · {draftSavedLabel}
+                    </span>
+                  )}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 mr-1">
+                <Sparkles className="w-3.5 h-3.5 text-[#2563EB]" />
+                <span>គំរូរហ័ស៖</span>
+              </span>
+              {WORK_REPORT_TYPES.map((tplType) => (
+                <button
+                  key={tplType}
+                  type="button"
+                  onClick={() => handleApplyTemplate(tplType)}
+                  className={`px-2.5 py-1 text-[11px] font-medium rounded-lg border transition-colors whitespace-nowrap ${
+                    reportType === tplType
+                      ? 'bg-blue-50 border-blue-300 text-[#2563EB]'
+                      : 'bg-white border-slate-200 text-slate-600 hover:border-blue-200 hover:text-[#2563EB]'
+                  }`}
+                >
+                  {WORK_REPORT_TEMPLATES[tplType].label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <form onSubmit={(e) => void handleSubmit(e)} className="p-6 space-y-4">
+            {formError && (
+              <div
+                role="alert"
+                className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 flex items-center gap-2"
+              >
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{formError}</span>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                  ប្រភេទរបាយការណ៍ <span className="text-rose-600">*</span>
+                </label>
+                <select
+                  value={reportType}
+                  onChange={(e) =>
+                    setReportType(e.target.value as WorkReportType)
+                  }
+                  className="w-full px-3.5 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#2563EB]/25 focus:border-[#2563EB]"
+                >
+                  {WORK_REPORT_TYPES.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                  ផ្ញើជូនថ្នាក់លើ <span className="text-rose-600">*</span>
+                </label>
+                <select
+                  value={recipientManager}
+                  onChange={(e) => setRecipientManager(e.target.value)}
+                  className="w-full px-3.5 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#2563EB]/25 focus:border-[#2563EB]"
+                >
+                  {recipientOptions.map((mgr) => (
+                    <option key={mgr} value={mgr}>
+                      {mgr}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                  កាលបរិច្ឆេទរបាយការណ៍
+                </label>
+                <input
+                  type="date"
+                  value={reportDate}
+                  onChange={(e) => setReportDate(e.target.value)}
+                  className="w-full px-3.5 py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#2563EB]/25 focus:border-[#2563EB]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                  កម្រិតអាទិភាព
+                </label>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(['ធម្មតា', 'សំខាន់', 'បន្ទាន់'] as WorkReportPriority[]).map(
+                    (level) => (
+                      <button
+                        key={level}
+                        type="button"
+                        onClick={() => setPriority(level)}
+                        className={`py-2 px-2 text-xs font-medium rounded-lg border transition-colors ${
+                          priority === level
+                            ? level === 'បន្ទាន់'
+                              ? 'border-rose-500 bg-rose-50 text-rose-700'
+                              : level === 'សំខាន់'
+                                ? 'border-amber-500 bg-amber-50 text-amber-700'
+                                : 'border-[#2563EB] bg-blue-50 text-[#2563EB]'
+                            : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'
+                        }`}
+                      >
+                        {level}
+                      </button>
+                    )
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <label className="block text-xs font-medium text-slate-700">
+                  ប្រធានបទរបាយការណ៍ <span className="text-rose-600">*</span>
+                </label>
+                <span className="text-[11px] font-mono text-slate-400">
+                  {title.length}/160
+                </span>
+              </div>
+              <input
+                ref={titleInputRef}
+                type="text"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="ឧ. របាយការណ៍លទ្ធផលការងារប្រចាំថ្ងៃ ឬ សង្ខេបការងារប្រចាំសប្តាហ៍"
+                required
+                maxLength={160}
+                className="w-full px-3.5 py-2.5 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#2563EB]/25 focus:border-[#2563EB]"
+              />
+            </div>
+
+            <div>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                <label className="block text-xs font-medium text-slate-700">
+                  ខ្លឹមសារ និងលទ្ធផលការងារសម្រេចបាន{' '}
+                  <span className="text-rose-600">*</span>
+                </label>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={handleAppendBullet}
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-[#2563EB] hover:text-blue-700"
+                  >
+                    <ListPlus className="w-3.5 h-3.5" />
+                    <span>បន្ថែមចំណុច (-)</span>
+                  </button>
+                  <span className="text-[11px] font-mono text-slate-400">
+                    {completedTasks.length}/2000
+                  </span>
+                </div>
+              </div>
+              <textarea
+                rows={6}
+                value={completedTasks}
+                onChange={(e) => setCompletedTasks(e.target.value)}
+                placeholder="- សរសេរលម្អិតពីការងារដែលអ្នកបានអនុវត្តសម្រេច តួលេខលទ្ធផល ឬវឌ្ឍនភាពគម្រោង..."
+                required
+                maxLength={2000}
+                className="w-full px-3.5 py-2.5 text-sm leading-relaxed border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#2563EB]/25 focus:border-[#2563EB]"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                  បញ្ហាប្រឈម ឬសំណូមពរជូនថ្នាក់លើ (បើមាន)
+                </label>
+                <textarea
+                  rows={3}
+                  value={challenges}
+                  onChange={(e) => setChallenges(e.target.value)}
+                  placeholder="បញ្ជាក់បញ្ហាដែលជួបប្រទះ ឬជំនួយដែលត្រូវការពីថ្នាក់លើ..."
+                  maxLength={1000}
+                  className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#2563EB]/25 focus:border-[#2563EB]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                  ផែនការការងារបន្ទាប់ (បើមាន)
+                </label>
+                <textarea
+                  rows={3}
+                  value={nextPlan}
+                  onChange={(e) => setNextPlan(e.target.value)}
+                  placeholder="គម្រោងការងារដែលនឹងអនុវត្តនៅថ្ងៃស្អែក ឬសប្តាហ៍ក្រោយ..."
+                  maxLength={1000}
+                  className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#2563EB]/25 focus:border-[#2563EB]"
+                />
+              </div>
+            </div>
+
+            {/* Optional Document / Photo Attachment */}
+            <div className="space-y-2">
+              <label className="block text-xs font-medium text-slate-700">
+                អាប់ឡូតឯកសារ ឬរូបភាពភ្ជាប់ (PDF, Word, Excel, PowerPoint, PNG/JPG)
+              </label>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept={ACCEPTED_DOCUMENT_EXTENSIONS}
+                onChange={(e) => void handleAttachmentChange(e)}
+                className="hidden"
+              />
+              {attachmentUrl || attachmentFileId ? (
+                <div className="flex items-center justify-between gap-3 p-3 rounded-xl border border-slate-200 bg-slate-50">
+                  <div className="flex items-center gap-3 min-w-0">
+                    {attachmentUrl ? (
+                      <img
+                        src={attachmentUrl}
+                        alt={attachmentName || 'ឯកសារភ្ជាប់'}
+                        className="w-12 h-12 rounded-lg object-cover border border-slate-200 shrink-0"
+                      />
+                    ) : (
+                      <div className="w-12 h-12 rounded-lg bg-white border border-slate-200 flex items-center justify-center shrink-0">
+                        <FileText className="w-5 h-5 text-[#2563EB]" />
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-slate-800 truncate">
+                        {attachmentName || 'ឯកសារភ្ជាប់'}
+                      </p>
+                      <p className="text-[11px] text-emerald-700">
+                        បានអាប់ឡូតភ្ជាប់រួចរាល់
+                        {attachmentSize ? ` · ${formatFileSize(attachmentSize)}` : ''}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAttachmentUrl(undefined);
+                      setAttachmentName(undefined);
+                      setAttachmentMimeType(undefined);
+                      setAttachmentSize(undefined);
+                      setAttachmentFileId(undefined);
+                    }}
+                    className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg"
+                    aria-label="ដកឯកសារភ្ជាប់"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="w-full py-2.5 px-4 border border-dashed border-slate-300 hover:border-[#2563EB] rounded-xl text-xs font-medium text-slate-600 hover:text-[#2563EB] flex items-center justify-center gap-2 transition-colors"
+                >
+                  <Upload className="w-4 h-4" />
+                  <span>ជ្រើសរើសឯកសារអាប់ឡូត (PDF / Word / Excel / រូបភាព)</span>
+                </button>
+              )}
+            </div>
+
+            <div className="pt-3 flex flex-wrap items-center justify-between gap-2.5 border-t border-slate-100">
+              <div className="flex flex-wrap items-center gap-2">
+                {!editingReportId && (
+                  <button
+                    type="button"
+                    onClick={handleSaveDraft}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200/80 rounded-lg transition-colors"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    <span>រក្សាទុកព្រាង</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!editingReportId) {
+                      removeSavedDraft(currentUser.id);
+                    }
+                    resetComposerForm();
+                  }}
+                  className="px-3.5 py-2 text-xs font-medium text-slate-500 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors"
+                >
+                  {editingReportId ? 'បោះបង់ការកែសម្រួល' : 'សម្អាតទម្រង់'}
+                </button>
+              </div>
+
+              <button
+                type="submit"
+                className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-[#2563EB] hover:bg-blue-700 rounded-xl transition-colors"
+              >
+                <Send className="w-4 h-4" />
+                <span>
+                  {editingReportId
+                    ? 'រក្សាទុក និងផ្ញើឡើងវិញ'
+                    : 'បញ្ជូនរបាយការណ៍ជូនថ្នាក់លើ'}
+                </span>
+              </button>
+            </div>
+          </form>
+        </section>
+      )}
+
       {/* Reports List */}
       {filteredReports.length === 0 ? (
         <div className="bg-white border border-slate-200 rounded-xl p-12 text-center space-y-3">
@@ -531,24 +1117,23 @@ export const WorkReportsView: React.FC<WorkReportsViewProps> = ({
             មិនទាន់មានរបាយការណ៍ជូនថ្នាក់លើនៅឡើយទេ
           </p>
           <p className="text-xs text-slate-500 max-w-md mx-auto">
-            ចុចប៊ូតុង «ផ្ញើរបាយការណ៍ថ្មីជូនថ្នាក់លើ» ដើម្បីរាយការណ៍លទ្ធផលការងារប្រចាំថ្ងៃ ប្រចាំសប្តាហ៍ ឬបញ្ហាការងារជូនគណៈគ្រប់គ្រង។
+            សរសេររបាយការណ៍នៅប្រអប់ខាងលើ ឬចុចប៊ូតុង «សរសេររបាយការណ៍ថ្មី» ដើម្បីរាយការណ៍លទ្ធផលការងារប្រចាំថ្ងៃ ប្រចាំសប្តាហ៍ ឬបញ្ហាការងារជូនគណៈគ្រប់គ្រង។
           </p>
           <button
             type="button"
-            onClick={() => setIsSubmitOpen(true)}
+            onClick={openAndFocusComposer}
             className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#2563EB] hover:bg-blue-700 rounded-lg transition-colors"
           >
-            <Send className="w-3.5 h-3.5" />
-            <span>ផ្ញើរបាយការណ៍ដំបូង</span>
+            <PenLine className="w-3.5 h-3.5" />
+            <span>សរសេររបាយការណ៍ដំបូង</span>
           </button>
         </div>
       ) : (
         <div className="space-y-4">
           {filteredReports.map((report) => {
             const statusMeta = getStatusMeta(report.status);
-            const isOwn =
-              report.authorId === currentUser.id ||
-              report.authorName.trim() === currentUser.name.trim();
+            const isOwn = isOwnReport(report);
+            const canEdit = canEditReport(report);
             const canDelete =
               isAdmin || (isOwn && report.status === 'កំពុងរង់ចាំពិនិត្យ');
 
@@ -643,6 +1228,16 @@ export const WorkReportsView: React.FC<WorkReportsViewProps> = ({
                   </div>
 
                   <div className="flex items-center gap-2">
+                    {canEdit && (
+                      <button
+                        type="button"
+                        onClick={() => handleEditReport(report)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200/80 rounded-lg transition-colors whitespace-nowrap"
+                      >
+                        <PenLine className="w-3.5 h-3.5" />
+                        <span>កែសម្រួល</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => openReportDetail(report)}
@@ -671,277 +1266,6 @@ export const WorkReportsView: React.FC<WorkReportsViewProps> = ({
               </article>
             );
           })}
-        </div>
-      )}
-
-      {/* Submit New Work Report Modal */}
-      {isSubmitOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/55 backdrop-blur-[1px]"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="submit-report-modal-title"
-          onClick={() => setIsSubmitOpen(false)}
-        >
-          <div
-            className="bg-white border border-slate-200 rounded-2xl w-full max-w-2xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between gap-3 shrink-0">
-              <div>
-                <h3
-                  id="submit-report-modal-title"
-                  className="text-base font-bold text-slate-900"
-                >
-                  ផ្ញើរបាយការណ៍ការងារជូនថ្នាក់លើ
-                </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  អ្នករាយការណ៍៖ {currentUser.name} · {currentUser.department}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsSubmitOpen(false)}
-                className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg"
-                aria-label="បិទ"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <form
-              onSubmit={handleSubmit}
-              className="p-6 space-y-4 overflow-y-auto flex-1"
-            >
-              {formError && (
-                <div
-                  role="alert"
-                  className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 flex items-center gap-2"
-                >
-                  <AlertCircle className="w-4 h-4 shrink-0" />
-                  <span>{formError}</span>
-                </div>
-              )}
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                    ប្រភេទរបាយការណ៍ <span className="text-rose-600">*</span>
-                  </label>
-                  <select
-                    value={reportType}
-                    onChange={(e) =>
-                      setReportType(e.target.value as WorkReportType)
-                    }
-                    className="w-full px-3.5 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#2563EB]/25 focus:border-[#2563EB]"
-                  >
-                    {WORK_REPORT_TYPES.map((t) => (
-                      <option key={t} value={t}>
-                        {t}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                    ផ្ញើជូនថ្នាក់លើ <span className="text-rose-600">*</span>
-                  </label>
-                  <select
-                    value={recipientManager}
-                    onChange={(e) => setRecipientManager(e.target.value)}
-                    className="w-full px-3.5 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#2563EB]/25 focus:border-[#2563EB]"
-                  >
-                    {recipientOptions.map((mgr) => (
-                      <option key={mgr} value={mgr}>
-                        {mgr}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                    កាលបរិច្ឆេទរបាយការណ៍
-                  </label>
-                  <input
-                    type="date"
-                    value={reportDate}
-                    onChange={(e) => setReportDate(e.target.value)}
-                    className="w-full px-3.5 py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#2563EB]/25 focus:border-[#2563EB]"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                    កម្រិតអាទិភាព
-                  </label>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {(['ធម្មតា', 'សំខាន់', 'បន្ទាន់'] as WorkReportPriority[]).map(
-                      (level) => (
-                        <button
-                          key={level}
-                          type="button"
-                          onClick={() => setPriority(level)}
-                          className={`py-2 px-2 text-xs font-medium rounded-lg border transition-colors ${
-                            priority === level
-                              ? level === 'បន្ទាន់'
-                                ? 'border-rose-500 bg-rose-50 text-rose-700'
-                                : level === 'សំខាន់'
-                                  ? 'border-amber-500 bg-amber-50 text-amber-700'
-                                  : 'border-[#2563EB] bg-blue-50 text-[#2563EB]'
-                              : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'
-                          }`}
-                        >
-                          {level}
-                        </button>
-                      )
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                  ប្រធានបទរបាយការណ៍ <span className="text-rose-600">*</span>
-                </label>
-                <input
-                  type="text"
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  placeholder="ឧ. របាយការណ៍លទ្ធផលការលក់ប្រចាំថ្ងៃ ឬ សង្ខេបការងារគណនេយ្យប្រចាំសប្តាហ៍"
-                  required
-                  maxLength={160}
-                  className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#2563EB]/25 focus:border-[#2563EB]"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                  លទ្ធផលការងារសម្រេចបាន <span className="text-rose-600">*</span>
-                </label>
-                <textarea
-                  rows={4}
-                  value={completedTasks}
-                  onChange={(e) => setCompletedTasks(e.target.value)}
-                  placeholder="- រៀបរាប់ការងារដែលបានបំពេញរួចរាល់ តួលេខលទ្ធផល ឬអតិថិជនដែលបានទាក់ទង..."
-                  required
-                  maxLength={2000}
-                  className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#2563EB]/25 focus:border-[#2563EB]"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                  បញ្ហាប្រឈម ឬសំណូមពរជូនថ្នាក់លើ (បើមាន)
-                </label>
-                <textarea
-                  rows={2}
-                  value={challenges}
-                  onChange={(e) => setChallenges(e.target.value)}
-                  placeholder="បញ្ជាក់បញ្ហាដែលជួបប្រទះ ឬជំនួយដែលត្រូវការពីថ្នាក់លើ..."
-                  maxLength={1000}
-                  className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#2563EB]/25 focus:border-[#2563EB]"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                  ផែនការការងារបន្ទាប់ (បើមាន)
-                </label>
-                <textarea
-                  rows={2}
-                  value={nextPlan}
-                  onChange={(e) => setNextPlan(e.target.value)}
-                  placeholder="គម្រោងការងារដែលនឹងអនុវត្តនៅថ្ងៃស្អែក ឬសប្តាហ៍ក្រោយ..."
-                  maxLength={1000}
-                  className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#2563EB]/25 focus:border-[#2563EB]"
-                />
-              </div>
-
-              {/* Optional Document / Photo Attachment */}
-              <div className="space-y-2">
-                <label className="block text-xs font-medium text-slate-700">
-                  អាប់ឡូតឯកសារ ឬរូបភាពភ្ជាប់ (PDF, Word, Excel, PowerPoint, PNG/JPG)
-                </label>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept={ACCEPTED_DOCUMENT_EXTENSIONS}
-                  onChange={(e) => void handleAttachmentChange(e)}
-                  className="hidden"
-                />
-                {attachmentUrl || attachmentFileId ? (
-                  <div className="flex items-center justify-between gap-3 p-3 rounded-xl border border-slate-200 bg-slate-50">
-                    <div className="flex items-center gap-3 min-w-0">
-                      {attachmentUrl ? (
-                        <img
-                          src={attachmentUrl}
-                          alt={attachmentName || 'ឯកសារភ្ជាប់'}
-                          className="w-12 h-12 rounded-lg object-cover border border-slate-200 shrink-0"
-                        />
-                      ) : (
-                        <div className="w-12 h-12 rounded-lg bg-white border border-slate-200 flex items-center justify-center shrink-0">
-                          <FileText className="w-5 h-5 text-[#2563EB]" />
-                        </div>
-                      )}
-                      <div className="min-w-0">
-                        <p className="text-xs font-semibold text-slate-800 truncate">
-                          {attachmentName || 'ឯកសារភ្ជាប់'}
-                        </p>
-                        <p className="text-[11px] text-emerald-700">
-                          បានអាប់ឡូតភ្ជាប់រួចរាល់
-                          {attachmentSize ? ` · ${formatFileSize(attachmentSize)}` : ''}
-                        </p>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAttachmentUrl(undefined);
-                        setAttachmentName(undefined);
-                        setAttachmentMimeType(undefined);
-                        setAttachmentSize(undefined);
-                        setAttachmentFileId(undefined);
-                      }}
-                      className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg"
-                      aria-label="ដកឯកសារភ្ជាប់"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="w-full py-3 px-4 border border-dashed border-slate-300 hover:border-[#2563EB] rounded-xl text-xs font-medium text-slate-600 hover:text-[#2563EB] flex items-center justify-center gap-2 transition-colors"
-                  >
-                    <Upload className="w-4 h-4" />
-                    <span>ជ្រើសរើសឯកសារអាប់ឡូត (PDF / Word / Excel / រូបភាព)</span>
-                  </button>
-                )}
-              </div>
-
-              <div className="pt-2 flex items-center justify-end gap-2.5 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setIsSubmitOpen(false)}
-                  className="px-4 py-2 text-sm font-medium text-slate-600 bg-slate-100 hover:bg-slate-200/80 rounded-lg transition-colors"
-                >
-                  បោះបង់
-                </button>
-                <button
-                  type="submit"
-                  className="inline-flex items-center gap-2 px-5 py-2 text-sm font-semibold text-white bg-[#2563EB] hover:bg-blue-700 rounded-lg transition-colors"
-                >
-                  <Send className="w-4 h-4" />
-                  <span>បញ្ជូនរបាយការណ៍ជូនថ្នាក់លើ</span>
-                </button>
-              </div>
-            </form>
-          </div>
         </div>
       )}
 
@@ -979,6 +1303,16 @@ export const WorkReportsView: React.FC<WorkReportsViewProps> = ({
                 </h3>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
+                {canEditReport(selectedReport) && (
+                  <button
+                    type="button"
+                    onClick={() => handleEditReport(selectedReport)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#2563EB] bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors whitespace-nowrap"
+                  >
+                    <PenLine className="w-3.5 h-3.5" />
+                    <span>កែសម្រួល</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => window.print()}

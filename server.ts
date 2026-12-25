@@ -47,6 +47,31 @@ const VALID_DEPARTMENTS = new Set([
   'ផ្នែកលក់',
   'ផ្នែកគណនេយ្យ',
 ]);
+const WORK_REPORT_ID_PATTERN = /^wr_[a-f0-9]{12}$/;
+const VALID_REPORT_TYPES = new Set([
+  'របាយការណ៍ប្រចាំថ្ងៃ',
+  'របាយការណ៍ប្រចាំសប្តាហ៍',
+  'របាយការណ៍ប្រចាំខែ',
+  'របាយការណ៍បន្ទាន់ / បញ្ហាការងារ',
+]);
+const VALID_REPORT_PRIORITIES = new Set(['ធម្មតា', 'សំខាន់', 'បន្ទាន់']);
+const VALID_REPORT_STATUSES = new Set([
+  'កំពុងរង់ចាំពិនិត្យ',
+  'ថ្នាក់លើបានពិនិត្យ',
+  'ត្រូវកែសម្រួលបន្ថែម',
+]);
+const SAFE_REPORT_IMAGE_DATA_URL_PATTERN =
+  /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+const MAX_REPORT_ATTACHMENT_DATA_LENGTH = 220_000;
+
+function sanitizeReportAttachmentUrl(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > MAX_REPORT_ATTACHMENT_DATA_LENGTH) {
+    return undefined;
+  }
+  return SAFE_REPORT_IMAGE_DATA_URL_PATTERN.test(trimmed) ? trimmed : undefined;
+}
 
 function sanitizeAvatarUrl(raw: unknown): string | undefined | null {
   if (raw === null || raw === '') return null;
@@ -88,6 +113,32 @@ interface AdminProfileOverrides {
   phone?: string;
 }
 
+interface StoredWorkReport {
+  id: string;
+  reportCode: string;
+  authorId: string;
+  authorName: string;
+  authorRole: string;
+  department: string;
+  recipientManager: string;
+  reportType: string;
+  priority: string;
+  reportDate: string;
+  submittedAt: string;
+  title: string;
+  completedTasks: string;
+  challenges?: string;
+  nextPlan?: string;
+  attachmentUrl?: string;
+  attachmentName?: string;
+  attachmentMimeType?: string;
+  attachmentSize?: number;
+  status: 'កំពុងរង់ចាំពិនិត្យ' | 'ថ្នាក់លើបានពិនិត្យ' | 'ត្រូវកែសម្រួលបន្ថែម';
+  managerFeedback?: string;
+  reviewedBy?: string;
+  reviewedAt?: string;
+}
+
 interface PersistedServerStore {
   version: 1;
   fallbackSessionSecret?: string;
@@ -96,6 +147,7 @@ interface PersistedServerStore {
   adminProfileOverrides: AdminProfileOverrides;
   employeeAccounts: StoredEmployeeAccount[];
   revokedAccountIds: string[];
+  workReports?: StoredWorkReport[];
 }
 
 interface SessionPayload {
@@ -106,7 +158,9 @@ interface SessionPayload {
   exp: number;
 }
 
-const DATA_DIR = path.resolve(__dirname, '.data');
+const DATA_DIR = process.env.DATA_DIR?.trim()
+  ? path.resolve(process.env.DATA_DIR.trim())
+  : path.resolve(__dirname, '.data');
 const STORE_FILE = path.join(DATA_DIR, 'hr-server-store.json');
 
 // One-time claimed fallback credential (overridden whenever process.env.ADMIN_PASSWORD is set)
@@ -118,6 +172,7 @@ const employeeAccounts = new Map<string, StoredEmployeeAccount>();
 // Map token jti -> expiration timestamp (ms) so expired entries are automatically pruned
 const revokedTokenJtis = new Map<string, number>();
 const revokedAccountIds = new Set<string>();
+const workReportsStore: StoredWorkReport[] = [];
 
 function loadServerStore(): void {
   try {
@@ -220,6 +275,84 @@ function loadServerStore(): void {
         }
       }
     }
+
+    if (Array.isArray(parsed.workReports)) {
+      for (const r of parsed.workReports) {
+        if (
+          r &&
+          typeof r.id === 'string' &&
+          WORK_REPORT_ID_PATTERN.test(r.id) &&
+          typeof r.reportCode === 'string' &&
+          typeof r.authorId === 'string' &&
+          typeof r.authorName === 'string' &&
+          typeof r.title === 'string' &&
+          typeof r.completedTasks === 'string' &&
+          VALID_REPORT_TYPES.has(r.reportType) &&
+          VALID_REPORT_PRIORITIES.has(r.priority) &&
+          VALID_REPORT_STATUSES.has(r.status)
+        ) {
+          workReportsStore.push({
+            id: r.id,
+            reportCode: r.reportCode.slice(0, 40),
+            authorId: r.authorId.slice(0, 128),
+            authorName: r.authorName.slice(0, 100),
+            authorRole: typeof r.authorRole === 'string' ? r.authorRole.slice(0, 100) : 'បុគ្គលិក',
+            department:
+              typeof r.department === 'string' && VALID_DEPARTMENTS.has(r.department)
+                ? r.department
+                : 'ផ្នែកធនធានមនុស្ស',
+            recipientManager:
+              typeof r.recipientManager === 'string'
+                ? r.recipientManager.slice(0, 120)
+                : 'ប្រធានផ្នែកធនធានមនុស្ស (HR)',
+            reportType: r.reportType,
+            priority: r.priority,
+            reportDate:
+              typeof r.reportDate === 'string'
+                ? r.reportDate.slice(0, 20)
+                : new Date().toISOString().slice(0, 10),
+            submittedAt:
+              typeof r.submittedAt === 'string' ? r.submittedAt.slice(0, 60) : '',
+            title: r.title.slice(0, 160),
+            completedTasks: r.completedTasks.slice(0, 2000),
+            challenges:
+              typeof r.challenges === 'string' && r.challenges
+                ? r.challenges.slice(0, 1000)
+                : undefined,
+            nextPlan:
+              typeof r.nextPlan === 'string' && r.nextPlan
+                ? r.nextPlan.slice(0, 1000)
+                : undefined,
+            attachmentUrl: sanitizeReportAttachmentUrl(r.attachmentUrl),
+            attachmentName:
+              typeof r.attachmentName === 'string'
+                ? r.attachmentName.slice(0, 160)
+                : undefined,
+            attachmentMimeType:
+              typeof r.attachmentMimeType === 'string'
+                ? r.attachmentMimeType.slice(0, 100)
+                : undefined,
+            attachmentSize:
+              typeof r.attachmentSize === 'number' && Number.isFinite(r.attachmentSize)
+                ? r.attachmentSize
+                : undefined,
+            status: r.status,
+            managerFeedback:
+              typeof r.managerFeedback === 'string' && r.managerFeedback
+                ? r.managerFeedback.slice(0, 1000)
+                : undefined,
+            reviewedBy:
+              typeof r.reviewedBy === 'string' && r.reviewedBy
+                ? r.reviewedBy.slice(0, 100)
+                : undefined,
+            reviewedAt:
+              typeof r.reviewedAt === 'string' && r.reviewedAt
+                ? r.reviewedAt.slice(0, 40)
+                : undefined,
+          });
+        }
+      }
+    }
   } catch (err) {
     console.error('Failed to load persisted HR store; starting with clean state:', err);
   }
@@ -236,6 +369,7 @@ function persistServerStore(): void {
       adminProfileOverrides,
       employeeAccounts: Array.from(employeeAccounts.values()),
       revokedAccountIds: Array.from(revokedAccountIds),
+      workReports: workReportsStore,
     };
     const tmpFile = `${STORE_FILE}.${crypto.randomBytes(6).toString('hex')}.tmp`;
     fs.writeFileSync(tmpFile, JSON.stringify(payload, null, 2), {
@@ -464,6 +598,53 @@ function requireAdminAuth(req: Request, res: Response, next: NextFunction): void
   next();
 }
 
+interface AuthenticatedActor {
+  verified: SessionPayload;
+  accountId: string;
+  name: string;
+  role: string;
+  department: string;
+  isAdmin: boolean;
+  canReviewAll: boolean;
+}
+
+function resolveAuthenticatedActor(req: Request): AuthenticatedActor | null {
+  const token = extractBearerToken(req);
+  const verified = token ? verifySessionToken(token) : null;
+  if (!verified) return null;
+
+  if (verified.role === 'admin') {
+    const profile = buildAdminProfile(verified.sub);
+    return {
+      verified,
+      accountId: profile.id,
+      name: profile.displayName,
+      role: profile.role,
+      department: profile.department,
+      isAdmin: true,
+      canReviewAll: true,
+    };
+  }
+
+  const emp = employeeAccounts.get(verified.accountId);
+  if (!emp || emp.status !== 'active') return null;
+
+  const isOwnerRole =
+    emp.department === 'ផ្នែក Owner / Founder' ||
+    /owner|founder|ceo|ម្ចាស់|អគ្គនាយក/i.test(emp.role);
+  const isHrRole = emp.department === 'ផ្នែកធនធានមនុស្ស';
+
+  return {
+    verified,
+    accountId: emp.id,
+    name: emp.name,
+    role: emp.role,
+    department: emp.department,
+    isAdmin: false,
+    canReviewAll: isHrRole || isOwnerRole,
+  };
+}
+
 function buildAdminProfile(username: string) {
   return {
     id: `admin_${username}`,
@@ -536,7 +717,7 @@ async function startServer() {
     next();
   });
 
-  app.use(express.json({ limit: '200kb' }));
+  app.use(express.json({ limit: '400kb' }));
 
   // Lightweight health probe (exposes zero sensitive internals)
   app.get('/api/health', (_req: Request, res: Response) => {
@@ -783,6 +964,77 @@ async function startServer() {
       res.status(502).json({
         error: 'មិនអាចភ្ជាប់ទៅសេវាផ្ទៀងផ្ទាត់ Gmail បានទេ។ សូមព្យាយាមម្តងទៀត។',
       });
+    }
+  });
+
+  // Issue a server session token for verified Google/Firebase users (bootstrapped admin or active employee)
+  app.post('/api/auth/firebase-session', async (req: Request, res: Response) => {
+    const clientIp = req.ip || 'unknown';
+    if (!checkRateLimit(clientIp)) {
+      res.status(429).json({
+        error: 'ការព្យាយាមចូលច្រើនដងពេក។ សូមរង់ចាំបន្តិចរួចសាកល្បងម្តងទៀត។',
+      });
+      return;
+    }
+
+    const idToken = typeof req.body?.idToken === 'string' ? req.body.idToken.trim() : '';
+    if (!idToken || idToken.length > 8192) {
+      res.status(400).json({ error: 'Token ផ្ទៀងផ្ទាត់ Google មិនត្រឹមត្រូវទេ។' });
+      return;
+    }
+    if (!FIREBASE_WEB_API_KEY) {
+      res.status(503).json({ error: 'ប្រព័ន្ធផ្ទៀងផ្ទាត់ Gmail មិនទាន់បានកំណត់រចនាសម្ព័ន្ធទេ។' });
+      return;
+    }
+
+    try {
+      const lookupRes = await fetch(
+        `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(FIREBASE_WEB_API_KEY)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ idToken }),
+        }
+      );
+      if (!lookupRes.ok) {
+        res.status(401).json({ error: 'មិនអាចផ្ទៀងផ្ទាត់គណនី Google បានទេ។' });
+        return;
+      }
+      const lookupData = (await lookupRes.json()) as {
+        users?: Array<{ email?: string; emailVerified?: boolean; localId?: string }>;
+      };
+      const verifiedUser = lookupData.users?.[0];
+      const verifiedEmail = verifiedUser?.email?.trim().toLowerCase() || '';
+      if (!verifiedEmail || verifiedUser?.emailVerified !== true) {
+        res.status(403).json({ error: 'គណនី Google នេះមិនទាន់បានផ្ទៀងផ្ទាត់អ៊ីមែលទេ។' });
+        return;
+      }
+
+      if (verifiedEmail === 'chhengsear2425@gmail.com') {
+        const username = (getEnvAdminConfig()?.username || claimedAdmin?.username || 'chhengsear').toLowerCase();
+        const profile = buildAdminProfile(username);
+        const token = signSessionToken(username, 'admin', profile.id);
+        res.json({ token, accountType: 'admin' });
+        return;
+      }
+
+      for (const acc of employeeAccounts.values()) {
+        if (acc.email && timingSafeCompareStrings(verifiedEmail, acc.email.toLowerCase())) {
+          if (acc.status !== 'active') {
+            res.status(403).json({ error: 'គណនីបុគ្គលិកនេះត្រូវបានផ្អាកជាបណ្តោះអាសន្ន។' });
+            return;
+          }
+          const token = signSessionToken(acc.username, 'employee', acc.id);
+          res.json({ token, accountType: 'employee' });
+          return;
+        }
+      }
+
+      res.status(403).json({
+        error: 'គណនី Gmail នេះមិនទាន់ត្រូវបានបង្កើតដោយ Admin នៅឡើយទេ។',
+      });
+    } catch {
+      res.status(502).json({ error: 'មិនអាចភ្ជាប់ទៅសេវាផ្ទៀងផ្ទាត់ Google បានទេ។' });
     }
   });
 
@@ -1357,6 +1609,294 @@ async function startServer() {
     }
     employeeAccounts.delete(id);
     revokedAccountIds.add(id);
+    persistServerStore();
+    res.json({ ok: true });
+  });
+
+  // ---------------------------------------------------------
+  // Shared Employee Work Reports Routes (Cross-Device Sync)
+  // ---------------------------------------------------------
+
+  app.get('/api/work-reports', (req: Request, res: Response) => {
+    const actor = resolveAuthenticatedActor(req);
+    if (!actor) {
+      res.status(401).json({ error: 'សូមចូលប្រើប្រាស់ប្រព័ន្ធជាមុនសិន។' });
+      return;
+    }
+
+    const visible = actor.canReviewAll
+      ? workReportsStore
+      : workReportsStore.filter(
+          (r) => r.authorId === actor.accountId || r.authorName === actor.name
+        );
+
+    res.json({ reports: visible });
+  });
+
+  app.post('/api/work-reports', (req: Request, res: Response) => {
+    const actor = resolveAuthenticatedActor(req);
+    if (!actor) {
+      res.status(401).json({ error: 'សូមចូលប្រើប្រាស់ប្រព័ន្ធជាមុនសិន។' });
+      return;
+    }
+
+    const reportType =
+      typeof req.body?.reportType === 'string' ? req.body.reportType.trim() : '';
+    const priority =
+      typeof req.body?.priority === 'string' ? req.body.priority.trim() : 'ធម្មតា';
+    const recipientManager =
+      typeof req.body?.recipientManager === 'string'
+        ? req.body.recipientManager.trim()
+        : '';
+    const reportDate =
+      typeof req.body?.reportDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.body.reportDate.trim())
+        ? req.body.reportDate.trim()
+        : new Date().toISOString().slice(0, 10);
+    const title = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
+    const completedTasks =
+      typeof req.body?.completedTasks === 'string' ? req.body.completedTasks.trim() : '';
+    const challenges =
+      typeof req.body?.challenges === 'string' ? req.body.challenges.trim() : '';
+    const nextPlan =
+      typeof req.body?.nextPlan === 'string' ? req.body.nextPlan.trim() : '';
+
+    if (!VALID_REPORT_TYPES.has(reportType)) {
+      res.status(400).json({ error: 'ប្រភេទរបាយការណ៍មិនត្រឹមត្រូវទេ។' });
+      return;
+    }
+    if (!VALID_REPORT_PRIORITIES.has(priority)) {
+      res.status(400).json({ error: 'កម្រិតអាទិភាពមិនត្រឹមត្រូវទេ។' });
+      return;
+    }
+    if (!title || title.length > 160) {
+      res.status(400).json({ error: 'សូមបញ្ចូលប្រធានបទរបាយការណ៍ (មិនលើស ១៦០ តួអក្សរ)។' });
+      return;
+    }
+    if (!completedTasks || completedTasks.length > 2000) {
+      res.status(400).json({ error: 'សូមបញ្ចូលលទ្ធផលការងារសម្រេចបាន (មិនលើស ២០០០ តួអក្សរ)។' });
+      return;
+    }
+
+    const now = new Date();
+    const hhmm = now.toLocaleTimeString('en-GB', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    });
+    const year = now.getFullYear();
+    const nextNum = String(workReportsStore.length + 1).padStart(3, '0');
+    const attachmentUrl = sanitizeReportAttachmentUrl(req.body?.attachmentUrl);
+    const attachmentName =
+      typeof req.body?.attachmentName === 'string'
+        ? req.body.attachmentName.trim().replace(/[^\w.\-\s\u1780-\u17FF]/g, '_').slice(0, 160)
+        : undefined;
+    const attachmentMimeType =
+      typeof req.body?.attachmentMimeType === 'string'
+        ? req.body.attachmentMimeType.trim().slice(0, 100)
+        : undefined;
+    const attachmentSize =
+      typeof req.body?.attachmentSize === 'number' && Number.isFinite(req.body.attachmentSize)
+        ? Math.max(0, Math.min(10_485_760, Math.round(req.body.attachmentSize)))
+        : undefined;
+
+    const created: StoredWorkReport = {
+      id: `wr_${crypto.randomBytes(6).toString('hex')}`,
+      reportCode: `RPT-${year}-${nextNum}`,
+      authorId: actor.accountId,
+      authorName: actor.name,
+      authorRole: actor.role,
+      department: actor.department,
+      recipientManager: (recipientManager || 'ប្រធានផ្នែកធនធានមនុស្ស (HR)').slice(0, 120),
+      reportType,
+      priority,
+      reportDate,
+      submittedAt: `${now.toISOString().slice(0, 10)} · ${hhmm}`,
+      title,
+      completedTasks,
+      challenges: challenges ? challenges.slice(0, 1000) : undefined,
+      nextPlan: nextPlan ? nextPlan.slice(0, 1000) : undefined,
+      attachmentUrl,
+      attachmentName: attachmentUrl ? attachmentName : undefined,
+      attachmentMimeType: attachmentUrl ? attachmentMimeType : undefined,
+      attachmentSize: attachmentUrl ? attachmentSize : undefined,
+      status: 'កំពុងរង់ចាំពិនិត្យ',
+    };
+
+    workReportsStore.unshift(created);
+    persistServerStore();
+    res.status(201).json({ report: created });
+  });
+
+  app.patch('/api/work-reports/:id', (req: Request, res: Response) => {
+    const actor = resolveAuthenticatedActor(req);
+    if (!actor) {
+      res.status(401).json({ error: 'សូមចូលប្រើប្រាស់ប្រព័ន្ធជាមុនសិន។' });
+      return;
+    }
+
+    const id = typeof req.params.id === 'string' ? req.params.id : '';
+    if (!WORK_REPORT_ID_PATTERN.test(id)) {
+      res.status(400).json({ error: 'លេខសម្គាល់របាយការណ៍មិនត្រឹមត្រូវទេ។' });
+      return;
+    }
+
+    const report = workReportsStore.find((r) => r.id === id);
+    if (!report) {
+      res.status(404).json({ error: 'រកមិនឃើញរបាយការណ៍នេះទេ។' });
+      return;
+    }
+
+    const isOwnerAuthor =
+      report.authorId === actor.accountId || report.authorName === actor.name;
+    if (!isOwnerAuthor && !actor.isAdmin) {
+      res.status(403).json({ error: 'អ្នកមិនមានសិទ្ធិកែសម្រួលរបាយការណ៍នេះទេ។' });
+      return;
+    }
+    if (
+      report.status !== 'កំពុងរង់ចាំពិនិត្យ' &&
+      report.status !== 'ត្រូវកែសម្រួលបន្ថែម'
+    ) {
+      res.status(403).json({ error: 'របាយការណ៍ដែលបានពិនិត្យរួចមិនអាចកែសម្រួលបានទេ។' });
+      return;
+    }
+
+    const reportType =
+      typeof req.body?.reportType === 'string' ? req.body.reportType.trim() : report.reportType;
+    const priority =
+      typeof req.body?.priority === 'string' ? req.body.priority.trim() : report.priority;
+    const recipientManager =
+      typeof req.body?.recipientManager === 'string'
+        ? req.body.recipientManager.trim()
+        : report.recipientManager;
+    const reportDate =
+      typeof req.body?.reportDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.body.reportDate.trim())
+        ? req.body.reportDate.trim()
+        : report.reportDate;
+    const title = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
+    const completedTasks =
+      typeof req.body?.completedTasks === 'string' ? req.body.completedTasks.trim() : '';
+    const challenges =
+      typeof req.body?.challenges === 'string' ? req.body.challenges.trim() : '';
+    const nextPlan =
+      typeof req.body?.nextPlan === 'string' ? req.body.nextPlan.trim() : '';
+
+    if (!VALID_REPORT_TYPES.has(reportType) || !VALID_REPORT_PRIORITIES.has(priority)) {
+      res.status(400).json({ error: 'ប្រភេទ ឬកម្រិតអាទិភាពរបាយការណ៍មិនត្រឹមត្រូវទេ។' });
+      return;
+    }
+    if (!title || title.length > 160 || !completedTasks || completedTasks.length > 2000) {
+      res.status(400).json({ error: 'សូមបំពេញប្រធានបទ និងខ្លឹមសារការងារឱ្យត្រឹមត្រូវ។' });
+      return;
+    }
+
+    const now = new Date();
+    const hhmm = now.toLocaleTimeString('en-GB', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    });
+
+    report.reportType = reportType;
+    report.priority = priority;
+    report.recipientManager = (recipientManager || report.recipientManager).slice(0, 120);
+    report.reportDate = reportDate;
+    report.title = title;
+    report.completedTasks = completedTasks;
+    report.challenges = challenges ? challenges.slice(0, 1000) : undefined;
+    report.nextPlan = nextPlan ? nextPlan.slice(0, 1000) : undefined;
+    report.submittedAt = `កែសម្រួល ${now.toISOString().slice(0, 10)} · ${hhmm}`;
+    report.status = 'កំពុងរង់ចាំពិនិត្យ';
+
+    if (req.body && 'attachmentUrl' in req.body) {
+      const sanitizedImg = sanitizeReportAttachmentUrl(req.body.attachmentUrl);
+      report.attachmentUrl = sanitizedImg;
+      if (!sanitizedImg) {
+        report.attachmentName = undefined;
+        report.attachmentMimeType = undefined;
+        report.attachmentSize = undefined;
+      } else {
+        report.attachmentName =
+          typeof req.body?.attachmentName === 'string'
+            ? req.body.attachmentName.trim().slice(0, 160)
+            : report.attachmentName;
+      }
+    }
+
+    persistServerStore();
+    res.json({ report });
+  });
+
+  app.patch('/api/work-reports/:id/review', (req: Request, res: Response) => {
+    const actor = resolveAuthenticatedActor(req);
+    if (!actor) {
+      res.status(401).json({ error: 'សូមចូលប្រើប្រាស់ប្រព័ន្ធជាមុនសិន។' });
+      return;
+    }
+    if (!actor.canReviewAll) {
+      res.status(403).json({ error: 'មានតែផ្នែក HR ឬថ្នាក់ដឹកនាំប៉ុណ្ណោះដែលមានសិទ្ធិពិនិត្យរបាយការណ៍។' });
+      return;
+    }
+
+    const id = typeof req.params.id === 'string' ? req.params.id : '';
+    if (!WORK_REPORT_ID_PATTERN.test(id)) {
+      res.status(400).json({ error: 'លេខសម្គាល់របាយការណ៍មិនត្រឹមត្រូវទេ។' });
+      return;
+    }
+
+    const report = workReportsStore.find((r) => r.id === id);
+    if (!report) {
+      res.status(404).json({ error: 'រកមិនឃើញរបាយការណ៍នេះទេ។' });
+      return;
+    }
+
+    const nextStatus = req.body?.status;
+    if (
+      nextStatus !== 'ថ្នាក់លើបានពិនិត្យ' &&
+      nextStatus !== 'ត្រូវកែសម្រួលបន្ថែម'
+    ) {
+      res.status(400).json({ error: 'ស្ថានភាពពិនិត្យមិនត្រឹមត្រូវទេ។' });
+      return;
+    }
+
+    const feedback =
+      typeof req.body?.feedback === 'string' ? req.body.feedback.trim().slice(0, 1000) : '';
+
+    report.status = nextStatus;
+    report.managerFeedback = feedback || report.managerFeedback;
+    report.reviewedBy = actor.name;
+    report.reviewedAt = new Date().toLocaleDateString('en-GB');
+
+    persistServerStore();
+    res.json({ report });
+  });
+
+  app.delete('/api/work-reports/:id', (req: Request, res: Response) => {
+    const actor = resolveAuthenticatedActor(req);
+    if (!actor) {
+      res.status(401).json({ error: 'សូមចូលប្រើប្រាស់ប្រព័ន្ធជាមុនសិន។' });
+      return;
+    }
+
+    const id = typeof req.params.id === 'string' ? req.params.id : '';
+    if (!WORK_REPORT_ID_PATTERN.test(id)) {
+      res.status(400).json({ error: 'លេខសម្គាល់របាយការណ៍មិនត្រឹមត្រូវទេ។' });
+      return;
+    }
+
+    const idx = workReportsStore.findIndex((r) => r.id === id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'រកមិនឃើញរបាយការណ៍នេះទេ។' });
+      return;
+    }
+
+    const target = workReportsStore[idx];
+    const isOwn = target.authorId === actor.accountId || target.authorName === actor.name;
+    if (!actor.isAdmin && !(isOwn && target.status === 'កំពុងរង់ចាំពិនិត្យ')) {
+      res.status(403).json({ error: 'អ្នកមិនមានសិទ្ធិលុបរបាយការណ៍នេះទេ។' });
+      return;
+    }
+
+    workReportsStore.splice(idx, 1);
     persistServerStore();
     res.json({ ok: true });
   });
